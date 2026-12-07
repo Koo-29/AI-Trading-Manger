@@ -1,0 +1,51 @@
+name: Vertical Slice Task
+description: Define a small, testable vertical slice from SDD.md
+title: "[Slice] "
+labels: ["vertical-slice"]
+body:
+  - type: input
+    id: slice-id
+    attributes:
+      label: Slice ID & Branch Name
+      placeholder: "slice-1-db-schema / feat/1-db-schema"
+    validations:
+      required: true
+
+  - type: input
+    id: sdd-ref
+    attributes:
+      label: SDD / SRS Reference
+      placeholder: "SRS §3.1, SDD §3.1"
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope & Target Files
+      description: List the exact files to create or modify.
+      placeholder: |
+        - src/ai_trading_manager/db/...
+        - tests/test_...
+    validations:
+      required: true
+
+  - type: textarea
+    id: io-contract
+    attributes:
+      label: Expected Inputs / Outputs
+      description: Schemas, models, CLI/API contracts, or DB tables.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete, verifiable conditions for Definition of Done.
+      placeholder: |
+        - [ ] Criterion 1
+        - [ ] Unit/integration tests pass via `pytest`
+        - [ ] `ruff check .` and `mypy src` pass with zero errors
+    validations:
+      required: true
