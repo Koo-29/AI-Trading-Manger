@@ -86,9 +86,10 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
       });
 
       if (response.ok) {
+        const data = (await response.json()) as { message?: string };
         setNotifyResult({
           status: 'success',
-          message: 'Playbook dispatched via /api/v1/bot/notify',
+          message: data.message ?? 'Playbook dispatched via /api/v1/bot/notify',
         });
       } else {
         setNotifyResult({

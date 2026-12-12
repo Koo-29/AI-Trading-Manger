@@ -8,27 +8,47 @@ import type {
 export interface HeaderBarProps {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
+  readonly dataSource: 'live' | 'mock';
   readonly notifyResult: NotifyResult;
   readonly onPushTelegram: () => Promise<void>;
 }
 
-function getNotifyBadge(notifyResult: NotifyResult): { label: string; toneClass: string } | null {
+function getStatusBadge(
+  notifyResult: NotifyResult,
+  dataSource: 'live' | 'mock',
+): { label: string; tooltip: string; toneClass: string } | null {
   switch (notifyResult.status) {
     case 'success':
       return {
         label: 'TG · Sent',
+        tooltip: notifyResult.message,
         toneClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
       };
     case 'mocked':
       return {
         label: 'TG · Mock Preview',
+        tooltip: notifyResult.message,
         toneClass: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
       };
     case 'error':
       return {
         label: 'TG · Error',
+        tooltip: notifyResult.message,
         toneClass: 'bg-rose-500/10 border-rose-500/30 text-rose-400',
       };
+    case 'idle':
+      return dataSource === 'live'
+        ? {
+            label: 'API · Live',
+            tooltip:
+              'Connected to FastAPI /api/v1/* backend & deterministic Decimal Risk Engine',
+            toneClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
+          }
+        : {
+            label: 'API · Mock',
+            tooltip: 'FastAPI backend offline — displaying local Decimal mock snapshot',
+            toneClass: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
+          };
     default:
       return null;
   }
@@ -37,10 +57,11 @@ function getNotifyBadge(notifyResult: NotifyResult): { label: string; toneClass:
 export function HeaderBar({
   metrics,
   playbook,
+  dataSource,
   notifyResult,
   onPushTelegram,
 }: HeaderBarProps): JSX.Element {
-  const statusBadge = getNotifyBadge(notifyResult);
+  const statusBadge = getStatusBadge(notifyResult, dataSource);
 
   return (
     <header className="shrink-0 w-full bg-surface dark:bg-surface border-b border-hairline">
@@ -99,13 +120,13 @@ export function HeaderBar({
           {statusBadge && (
             <div className="relative group">
               <span
-                title={notifyResult.message}
+                title={statusBadge.tooltip}
                 className={`inline-flex items-center px-2.5 py-1 rounded-md border text-[11px] font-mono cursor-help ${statusBadge.toneClass}`}
               >
                 {statusBadge.label}
               </span>
               <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute right-0 top-full mt-1.5 w-64 rounded-md bg-canvas border border-hairline px-3 py-2 text-[11px] font-mono text-ink-secondary shadow-lg z-50">
-                {notifyResult.message}
+                {statusBadge.tooltip}
               </div>
             </div>
           )}

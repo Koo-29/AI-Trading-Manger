@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_trading_manager.db.models.enums import PlaybookStatus, RedTeamVerdict
@@ -128,42 +129,51 @@ class WorkflowRepository:
             atr_value=atr_value,
         )
         self._session.add(playbook)
-        await self._session.flush()
+        try:
+            await self._session.flush()
 
-        review = RedTeamReview(
-            playbook_id=playbook.id,
-            revision_round=2,
-            verdict=RedTeamVerdict.APPROVED,
-            bear_case_summary="Gold & DXY co-rally increases reversal risk if DXY breaks 105.20.",
-            flaws_found=["Round 1 lacked explicit DXY spike size reduction branch"],
-            required_hedges=["If DXY > 105.2000 -> Cut exposure 50%"],
-            referenced_lesson_ids=[],
-        )
-        lesson = LessonLearnedRule(
-            source_playbook_id=playbook.id,
-            symbol="XAUUSD",
-            category="MACRO",
-            rule_text="DXY > 105.20 -> Reduce Long 50%",
-            confidence_weight=4,
-            is_active=True,
-        )
-        pulse = MarketPulseSnapshot(
-            trading_date=trading_date,
-            symbol="XAUUSD",
-            asset_prices={
-                "XAUUSD": "2742.85000000",
-                "DXY": "104.88000000",
-                "SPX": "6042.15000000",
-                "BTCUSD": "98420.50000000",
-                "USOIL": "70.12000000",
-            },
-            corr_xau_dxy=Decimal("0.41000000"),
-            corr_xau_btc=Decimal("0.52000000"),
-            corr_xau_equities=Decimal("-0.18000000"),
-            anomaly_detected=True,
-            anomaly_tags=["GOLD_DXY_CO_RALLY"],
-        )
-        self._session.add_all([review, lesson, pulse])
-        await self._session.commit()
-        await self._session.refresh(playbook)
-        return playbook
+            review = RedTeamReview(
+                playbook_id=playbook.id,
+                revision_round=2,
+                verdict=RedTeamVerdict.APPROVED,
+                bear_case_summary=(
+                    "Gold & DXY co-rally increases reversal risk if DXY breaks 105.20."
+                ),
+                flaws_found=["Round 1 lacked explicit DXY spike size reduction branch"],
+                required_hedges=["If DXY > 105.2000 -> Cut exposure 50%"],
+                referenced_lesson_ids=[],
+            )
+            lesson = LessonLearnedRule(
+                source_playbook_id=playbook.id,
+                symbol="XAUUSD",
+                category="MACRO",
+                rule_text="DXY > 105.20 -> Reduce Long 50%",
+                confidence_weight=4,
+                is_active=True,
+            )
+            pulse = MarketPulseSnapshot(
+                trading_date=trading_date,
+                symbol="XAUUSD",
+                asset_prices={
+                    "XAUUSD": "2742.85000000",
+                    "DXY": "104.88000000",
+                    "SPX": "6042.15000000",
+                    "BTCUSD": "98420.50000000",
+                    "USOIL": "70.12000000",
+                },
+                corr_xau_dxy=Decimal("0.41000000"),
+                corr_xau_btc=Decimal("0.52000000"),
+                corr_xau_equities=Decimal("-0.18000000"),
+                anomaly_detected=True,
+                anomaly_tags=["GOLD_DXY_CO_RALLY"],
+            )
+            self._session.add_all([review, lesson, pulse])
+            await self._session.commit()
+            await self._session.refresh(playbook)
+            return playbook
+        except IntegrityError as exc:
+            await self._session.rollback()
+            existing = await self.get_latest_playbook("XAUUSD")
+            if existing is not None:
+                return existing
+            raise RuntimeError("Failed to seed or retrieve default playbook") from exc
