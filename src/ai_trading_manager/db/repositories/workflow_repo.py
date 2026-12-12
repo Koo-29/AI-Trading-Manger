@@ -1,6 +1,6 @@
 """Repository for DailyPlaybook, RedTeamReview, and LessonLearnedRule persistence."""
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -15,9 +15,11 @@ from ai_trading_manager.db.models.workflow import (
     LessonLearnedRule,
     MarketPulseSnapshot,
     RedTeamReview,
+    TriggerEvent,
 )
 from ai_trading_manager.engine.risk_engine import RiskCalibrationResult, format_decimal_4
 from ai_trading_manager.schemas.market import CorrelationPulseOutput, MultiTimeframeChartOutput
+from ai_trading_manager.schemas.trigger import TriggerMatch
 
 
 class WorkflowRepository:
@@ -327,3 +329,55 @@ class WorkflowRepository:
             if existing is not None:
                 return existing
             raise RuntimeError("Failed to seed or retrieve default playbook") from exc
+
+    async def list_trigger_events(self, playbook_id: int) -> list[TriggerEvent]:
+        """Return persisted TriggerEvent rows for a playbook ordered newest first."""
+        stmt = (
+            select(TriggerEvent)
+            .where(TriggerEvent.playbook_id == playbook_id)
+            .order_by(TriggerEvent.triggered_at.desc(), TriggerEvent.id.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def record_trigger_events(
+        self,
+        playbook: DailyPlaybook,
+        matches: list[TriggerMatch],
+        notified_at: datetime | None,
+    ) -> list[TriggerEvent]:
+        """Persist matched TriggerEvent rows and transition playbook status to TRIGGERED."""
+        events: list[TriggerEvent] = []
+        for match in matches:
+            event = TriggerEvent(
+                playbook_id=playbook.id,
+                scenario_code=match.scenario_code,
+                direction=match.direction,
+                trigger_price=match.trigger_price,
+                invalidation_level=match.invalidation_level,
+                max_position_size=match.max_position_size,
+                rule_matched=match.rule_matched,
+                notified_at=notified_at,
+            )
+            self._session.add(event)
+            events.append(event)
+
+        if events:
+            playbook.status = PlaybookStatus.TRIGGERED
+
+        await self._session.commit()
+        for event in events:
+            await self._session.refresh(event)
+        await self._session.refresh(playbook)
+        return events
+
+    async def mark_briefing_sent(
+        self,
+        playbook: DailyPlaybook,
+        sent_at: datetime,
+    ) -> DailyPlaybook:
+        """Record Telegram briefing dispatch timestamp on a DailyPlaybook."""
+        playbook.briefing_sent_at = sent_at
+        await self._session.commit()
+        await self._session.refresh(playbook)
+        return playbook

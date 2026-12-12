@@ -18,6 +18,7 @@ from ai_trading_manager.db.models import (  # noqa: F401
     LessonLearnedRule,
     MarketPulseSnapshot,
     RedTeamReview,
+    TriggerEvent,
 )
 from ai_trading_manager.db.session import _ensure_sqlite_parent_dir
 

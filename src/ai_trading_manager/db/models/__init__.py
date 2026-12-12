@@ -7,6 +7,7 @@ from ai_trading_manager.db.models.workflow import (
     LessonLearnedRule,
     MarketPulseSnapshot,
     RedTeamReview,
+    TriggerEvent,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "PlaybookStatus",
     "RedTeamReview",
     "RedTeamVerdict",
+    "TriggerEvent",
 ]

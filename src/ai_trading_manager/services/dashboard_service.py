@@ -6,12 +6,18 @@ from typing import Any, Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ai_trading_manager.bot.notifier import (
+    TelegramNotifier,
+    format_playbook_briefing_message,
+    format_trigger_alert_message,
+)
 from ai_trading_manager.core.config import Settings, get_settings
 from ai_trading_manager.db.models.workflow import (
     AgentAnalysisReport,
     DailyPlaybook,
     LessonLearnedRule,
     MarketPulseSnapshot,
+    TriggerEvent,
 )
 from ai_trading_manager.db.repositories.workflow_repo import WorkflowRepository
 from ai_trading_manager.engine.correlations import analyze_market_pulse
@@ -23,6 +29,7 @@ from ai_trading_manager.engine.risk_engine import (
     format_currency_2,
     format_decimal_4,
 )
+from ai_trading_manager.engine.trigger_engine import evaluate_trigger_rules
 from ai_trading_manager.schemas.dashboard import (
     AnomalyAlertDTO,
     BotNotifyRequest,
@@ -38,6 +45,12 @@ from ai_trading_manager.schemas.dashboard import (
     TimeframeSignalDTO,
 )
 from ai_trading_manager.schemas.market import EngineRefreshResponse, TimeframeKey
+from ai_trading_manager.schemas.trigger import (
+    TriggerEvaluateRequest,
+    TriggerEvaluateResponse,
+    TriggerEvaluationInput,
+    TriggerEventDTO,
+)
 from ai_trading_manager.services.market_feed import MarketFeedClient
 
 
@@ -280,6 +293,7 @@ class DashboardService:
         playbook, risk = await self._ensure_playbook(chart_report=chart_report)
         pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
         lessons = await self._repo.list_active_lessons(playbook.symbol)
+        trigger_events = await self._repo.list_trigger_events(playbook.id)
 
         top_lesson = lessons[0].rule_text if lessons else "DXY > 105.20 -> Reduce Long 50%"
         inv_str = format_decimal_4(risk.invalidation_level)
@@ -436,6 +450,7 @@ class DashboardService:
                 "zero_llm": True,
                 "status": playbook.status.value,
                 "active_rules": len(scenarios),
+                "triggered_events_count": len(trigger_events),
                 "noise_alerts_emitted": 0,
             },
             "agents/reviewer": {
@@ -499,29 +514,170 @@ class DashboardService:
             for item in lessons
         ]
 
-    async def dispatch_bot_notification(self, payload: BotNotifyRequest) -> BotNotifyResponse:
-        """Validate and dispatch (or dry-run if token unset) a Telegram playbook alert."""
-        now_utc = datetime.now(UTC)
-        has_telegram_creds = bool(
-            self._settings.telegram_bot_token and self._settings.telegram_chat_id
+    async def dispatch_bot_notification(
+        self,
+        payload: BotNotifyRequest,
+        notifier: TelegramNotifier | None = None,
+    ) -> BotNotifyResponse:
+        """Format and dispatch Today's Playbook alert via TelegramNotifier."""
+        playbook = await self._repo.get_latest_playbook("XAUUSD")
+        spot_str = format_decimal_4(playbook.spot_price) if playbook is not None else None
+        text = format_playbook_briefing_message(
+            playbook_id=payload.playbook_id,
+            symbol=payload.symbol,
+            status=payload.status,
+            invalidation_level=payload.invalidation_level,
+            max_position_size=payload.max_position_size,
+            spot_price=spot_str,
         )
-        if has_telegram_creds:
-            return BotNotifyResponse(
-                dispatched=True,
-                mode="telegram",
-                message=(
-                    f"Playbook #{payload.playbook_id} ({payload.symbol}) queued for Telegram "
-                    f"[Inv {payload.invalidation_level}, Max {payload.max_position_size} oz]"
-                ),
-                timestamp_utc=now_utc,
+
+        tg_notifier = notifier or TelegramNotifier(
+            bot_token=self._settings.telegram_bot_token,
+            chat_id=self._settings.telegram_chat_id,
+        )
+        result = await tg_notifier.send_message(text)
+        if result.dispatched and playbook is not None:
+            await self._repo.mark_briefing_sent(playbook, result.sent_at_utc)
+
+        if result.mode == "telegram":
+            msg = (
+                f"Playbook #{payload.playbook_id} ({payload.symbol}): {result.detail} "
+                f"[Inv {payload.invalidation_level}, Max {payload.max_position_size} oz]"
+            )
+        else:
+            msg = (
+                f"FastAPI validated Playbook #{payload.playbook_id} ({payload.symbol}) — "
+                "set TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in .env for live dispatch"
             )
 
         return BotNotifyResponse(
-            dispatched=True,
-            mode="dry_run",
-            message=(
-                f"FastAPI validated Playbook #{payload.playbook_id} ({payload.symbol}) — "
-                "set TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in .env for live dispatch"
-            ),
-            timestamp_utc=now_utc,
+            dispatched=result.dispatched,
+            mode=result.mode,
+            message=msg,
+            timestamp_utc=result.sent_at_utc,
+        )
+
+    @staticmethod
+    def _to_trigger_dto(event: TriggerEvent) -> TriggerEventDTO:
+        """Convert TriggerEvent ORM model to exact Decimal-string DTO."""
+        return TriggerEventDTO(
+            id=event.id,
+            playbook_id=event.playbook_id,
+            scenario_code=event.scenario_code,
+            direction=event.direction,
+            trigger_price=format_decimal_4(event.trigger_price),
+            invalidation_level=format_decimal_4(event.invalidation_level),
+            max_position_size=format_decimal_4(event.max_position_size),
+            rule_matched=event.rule_matched,
+            notified_at=event.notified_at,
+            triggered_at=event.triggered_at,
+        )
+
+    async def list_trigger_events(self, playbook_id: int) -> list[TriggerEventDTO]:
+        """Return persisted TriggerEvent records for a given playbook."""
+        events = await self._repo.list_trigger_events(playbook_id)
+        return [self._to_trigger_dto(item) for item in events]
+
+    async def evaluate_triggers(
+        self,
+        request: TriggerEvaluateRequest,
+        notifier: TelegramNotifier | None = None,
+    ) -> TriggerEvaluateResponse:
+        """Run deterministic 24/7 Trigger Watcher against active playbook rules."""
+        chart_report = await self._repo.get_latest_chart_report("XAUUSD")
+        playbook, risk = await self._ensure_playbook(chart_report=chart_report)
+        pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
+
+        current_price = (
+            request.current_price if request.current_price is not None else playbook.spot_price
+        )
+        dxy_price = request.dxy_price
+        if dxy_price is None and pulse is not None and "DXY" in pulse.asset_prices:
+            dxy_price = Decimal(str(pulse.asset_prices["DXY"]))
+
+        pullback_low = Decimal("2728.4000")
+        pullback_high = Decimal("2732.0000")
+        if chart_report is not None:
+            if "pullback_low" in chart_report.payload:
+                pullback_low = Decimal(str(chart_report.payload["pullback_low"]))
+            if "pullback_high" in chart_report.payload:
+                pullback_high = Decimal(str(chart_report.payload["pullback_high"]))
+
+        prior_events = await self._repo.list_trigger_events(playbook.id)
+        last_triggered_by_code: dict[str, datetime] = {}
+        for event in prior_events:
+            if event.scenario_code not in last_triggered_by_code:
+                last_triggered_by_code[event.scenario_code] = event.triggered_at
+
+        now_utc = datetime.now(UTC)
+        eval_result = evaluate_trigger_rules(
+            TriggerEvaluationInput(
+                playbook_id=playbook.id,
+                symbol=playbook.symbol,
+                playbook_status=playbook.status.value,
+                current_price=current_price,
+                dxy_price=dxy_price,
+                breakout_price=playbook.breakout_price,
+                pullback_low=pullback_low,
+                pullback_high=pullback_high,
+                invalidation_level=risk.invalidation_level,
+                max_position_size=risk.max_position_size,
+                dxy_hedge_threshold=self._settings.default_dxy_hedge_threshold,
+                last_triggered_at_by_code=last_triggered_by_code,
+                cooldown_seconds=self._settings.trigger_cooldown_seconds,
+                evaluated_at=now_utc,
+            )
+        )
+
+        if eval_result.silent:
+            return TriggerEvaluateResponse(
+                evaluated_at_utc=eval_result.evaluated_at,
+                playbook_id=playbook.id,
+                playbook_status=playbook.status.value,
+                current_price=format_decimal_4(current_price),
+                silent=True,
+                triggered_count=0,
+                suppressed_codes=eval_result.suppressed_codes,
+                events=[],
+                telegram_dispatched=False,
+                telegram_mode="silent",
+            )
+
+        telegram_dispatched = False
+        telegram_mode: Literal["telegram", "dry_run", "silent"] = "silent"
+        notified_at: datetime | None = None
+
+        if request.dispatch_telegram:
+            tg_notifier = notifier or TelegramNotifier(
+                bot_token=self._settings.telegram_bot_token,
+                chat_id=self._settings.telegram_chat_id,
+            )
+            all_sent = True
+            for match in eval_result.matches:
+                msg_text = format_trigger_alert_message(playbook.symbol, match)
+                dispatch_res = await tg_notifier.send_message(msg_text)
+                telegram_mode = dispatch_res.mode
+                if not dispatch_res.dispatched:
+                    all_sent = False
+            telegram_dispatched = all_sent
+            if all_sent:
+                notified_at = eval_result.evaluated_at
+
+        saved_events = await self._repo.record_trigger_events(
+            playbook=playbook,
+            matches=eval_result.matches,
+            notified_at=notified_at,
+        )
+
+        return TriggerEvaluateResponse(
+            evaluated_at_utc=eval_result.evaluated_at,
+            playbook_id=playbook.id,
+            playbook_status=playbook.status.value,
+            current_price=format_decimal_4(current_price),
+            silent=False,
+            triggered_count=len(saved_events),
+            suppressed_codes=eval_result.suppressed_codes,
+            events=[self._to_trigger_dto(item) for item in saved_events],
+            telegram_dispatched=telegram_dispatched,
+            telegram_mode=telegram_mode,
         )

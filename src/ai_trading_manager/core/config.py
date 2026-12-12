@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     default_risk_pct: Decimal = Decimal("0.01")
     default_atr_multiplier: Decimal = Decimal("1.20")
     max_red_team_rounds: int = 3
+    trigger_cooldown_seconds: int = 900
+    default_dxy_hedge_threshold: Decimal = Decimal("105.2000")
 
     # External Integrations (loaded strictly from env, never hardcoded)
     telegram_bot_token: str | None = None
