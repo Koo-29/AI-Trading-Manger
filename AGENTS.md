@@ -26,7 +26,9 @@ src/ai_trading_manager/
   schemas/       # Pydantic v2 request/response DTOs
   services/      # domain logic (position sizing, PnL, journal analytics)
   api/           # FastAPI routers & dependency injection
-  bot/           # Telegram Bot handlers (Phase 2+)
+  bot/           # Telegram Bot handlers & notification dispatchers (Phase 2+)
+  engine/        # deterministic quant & rule engines: correlations, MACD/EMA52, risk, 24/7 triggers (Phase 2+, zero LLM)
+  agents/        # generative AI reasoning nodes, orchestrator & 24h scheduler (Phase 2+, structured JSON)
 alembic/         # database migrations
 tests/           # unit & integration tests (in-memory SQLite)
 ```
@@ -39,6 +41,7 @@ tests/           # unit & integration tests (in-memory SQLite)
 4. **Layering**: `api/` -> `services/` -> `db/repositories/` -> `db/models/`. Routers must not contain raw SQL or business calculations.
 5. **Secrets**: Read config strictly from environment variables via `core/config.py`. Never hardcode tokens, API keys, or commit `.env`.
 6. **Slice Discipline**: Only create/modify files listed in the active vertical slice. Do not refactor unrelated modules.
+7. **Deterministic vs. Generative Separation**: Technical indicators (multi-TF MACD zero-line/divergence, EMA 52, ATR), cross-asset correlations, risk sizing/invalidation formulas, and 24/7 price trigger monitoring MUST run in deterministic `engine/` or `services/` modules with **zero LLM calls**. Generative agents in `agents/` must emit Pydantic v2-validated structured JSON and can never override deterministic Risk Agent limits.
 
 ## 5. Exact Verification Commands
 
