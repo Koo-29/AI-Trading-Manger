@@ -109,3 +109,26 @@ export interface NotifyResult {
   readonly status: 'idle' | 'sending' | 'success' | 'mocked' | 'error';
   readonly message: string;
 }
+
+export interface SchedulerStatusResponse {
+  readonly enabled: boolean;
+  readonly running: boolean;
+  readonly timezone: string;
+  readonly poll_interval_seconds: number;
+  readonly watcher_active: boolean;
+  readonly next_review_run_utc: string;
+  readonly next_premarket_run_utc: string;
+  readonly next_briefing_run_utc: string;
+  readonly next_run_label: string;
+  readonly last_review_at_utc: string | null;
+  readonly last_premarket_at_utc: string | null;
+  readonly last_briefing_at_utc: string | null;
+  readonly last_trigger_poll_at_utc: string | null;
+  readonly last_poll_display: string;
+  readonly last_error: string | null;
+}
+
+export interface PremarketRunState {
+  readonly status: 'idle' | 'running' | 'success' | 'error';
+  readonly message: string;
+}

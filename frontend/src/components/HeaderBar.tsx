@@ -1,8 +1,9 @@
-import { Lock, Send } from 'lucide-react';
+import { Loader2, Lock, Play, Send } from 'lucide-react';
 import type {
   EngineMetricsResponse,
   NotifyResult,
   PlaybookTodayResponse,
+  PremarketRunState,
 } from '../types/dashboard';
 
 export interface HeaderBarProps {
@@ -10,7 +11,9 @@ export interface HeaderBarProps {
   readonly playbook: PlaybookTodayResponse;
   readonly dataSource: 'live' | 'mock';
   readonly notifyResult: NotifyResult;
+  readonly premarketRun: PremarketRunState;
   readonly onPushTelegram: () => Promise<void>;
+  readonly onRunPremarket: () => Promise<void>;
 }
 
 function getStatusBadge(
@@ -59,7 +62,9 @@ export function HeaderBar({
   playbook,
   dataSource,
   notifyResult,
+  premarketRun,
   onPushTelegram,
+  onRunPremarket,
 }: HeaderBarProps): JSX.Element {
   const statusBadge = getStatusBadge(notifyResult, dataSource);
 
@@ -102,6 +107,25 @@ export function HeaderBar({
               ATR <strong className="text-ink-primary font-semibold">{metrics.atr14}</strong>
             </span>
           </div>
+
+          <button
+            type="button"
+            disabled={premarketRun.status === 'running'}
+            title={premarketRun.message || 'Run 24h Pre-Market Multi-Agent Pipeline'}
+            onClick={() => {
+              void onRunPremarket();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {premarketRun.status === 'running' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Play className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {premarketRun.status === 'running' ? 'Running...' : 'Run Premarket'}
+            </span>
+          </button>
 
           <button
             type="button"

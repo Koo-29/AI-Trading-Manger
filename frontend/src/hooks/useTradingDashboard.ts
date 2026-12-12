@@ -5,23 +5,29 @@ import type {
   NodeId,
   NotifyResult,
   PlaybookTodayResponse,
+  PremarketRunState,
+  SchedulerStatusResponse,
 } from '../types/dashboard';
 
 interface UseTradingDashboardReturn {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
+  readonly schedulerStatus: SchedulerStatusResponse | null;
   readonly selectedNode: NodeId;
   readonly inspectorOpen: boolean;
   readonly dataSource: 'live' | 'mock';
   readonly notifyResult: NotifyResult;
+  readonly premarketRun: PremarketRunState;
   readonly selectNode: (nodeId: NodeId) => void;
   readonly toggleInspector: () => void;
   readonly pushPlaybookToTelegram: () => Promise<void>;
+  readonly runPremarketPipeline: () => Promise<void>;
 }
 
 export function useTradingDashboard(): UseTradingDashboardReturn {
   const [metrics, setMetrics] = useState<EngineMetricsResponse>(MOCK_ENGINE_METRICS);
   const [playbook, setPlaybook] = useState<PlaybookTodayResponse>(MOCK_PLAYBOOK_TODAY);
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusResponse | null>(null);
   const [selectedNode, setSelectedNode] = useState<NodeId>('engine/risk');
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [dataSource, setDataSource] = useState<'live' | 'mock'>('mock');
@@ -29,37 +35,58 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
     status: 'idle',
     message: '',
   });
+  const [premarketRun, setPremarketRun] = useState<PremarketRunState>({
+    status: 'idle',
+    message: '',
+  });
+
+  const refreshDashboard = useCallback(async (isCancelled?: () => boolean): Promise<boolean> => {
+    try {
+      const [playbookRes, metricsRes, schedulerRes] = await Promise.all([
+        fetch('/api/v1/playbooks/today'),
+        fetch('/api/v1/engine/metrics'),
+        fetch('/api/v1/scheduler/status').catch(() => null),
+      ]);
+
+      if (isCancelled?.()) {
+        return false;
+      }
+
+      if (playbookRes.ok && metricsRes.ok) {
+        const [playbookJson, metricsJson] = (await Promise.all([
+          playbookRes.json(),
+          metricsRes.json(),
+        ])) as [PlaybookTodayResponse, EngineMetricsResponse];
+
+        let schedulerJson: SchedulerStatusResponse | null = null;
+        if (schedulerRes !== null && schedulerRes.ok) {
+          schedulerJson = (await schedulerRes.json()) as SchedulerStatusResponse;
+        }
+
+        if (!isCancelled?.()) {
+          setPlaybook(playbookJson);
+          setMetrics(metricsJson);
+          if (schedulerJson !== null) {
+            setSchedulerStatus(schedulerJson);
+          }
+          setDataSource('live');
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      // Backend offline: stay on exact Decimal mock snapshot without crashing UI
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-
-    async function fetchBackendState(): Promise<void> {
-      try {
-        const [playbookRes, metricsRes] = await Promise.all([
-          fetch('/api/v1/playbooks/today'),
-          fetch('/api/v1/engine/metrics'),
-        ]);
-
-        if (!cancelled && playbookRes.ok && metricsRes.ok) {
-          const [playbookJson, metricsJson] = (await Promise.all([
-            playbookRes.json(),
-            metricsRes.json(),
-          ])) as [PlaybookTodayResponse, EngineMetricsResponse];
-
-          setPlaybook(playbookJson);
-          setMetrics(metricsJson);
-          setDataSource('live');
-        }
-      } catch {
-        // Backend offline: stay on exact Decimal mock snapshot without crashing UI
-      }
-    }
-
-    void fetchBackendState();
+    void refreshDashboard(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshDashboard]);
 
   const selectNode = useCallback((nodeId: NodeId) => {
     setSelectedNode(nodeId);
@@ -69,6 +96,48 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
   const toggleInspector = useCallback(() => {
     setInspectorOpen((prev) => !prev);
   }, []);
+
+  const runPremarketPipeline = useCallback(async () => {
+    setPremarketRun({
+      status: 'running',
+      message: 'Running Engine -> Analysts -> Red Team -> Risk Lock...',
+    });
+    try {
+      const response = await fetch('/api/v1/agents/run-premarket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          max_red_team_rounds: 2,
+          dispatch_telegram: false,
+          use_live_feed: true,
+        }),
+      });
+
+      if (!response.ok) {
+        setPremarketRun({
+          status: 'error',
+          message: `Premarket endpoint returned HTTP ${response.status}`,
+        });
+        return;
+      }
+
+      const result = (await response.json()) as {
+        status?: string;
+        red_team_verdict?: string;
+        revision_round?: number;
+      };
+      await refreshDashboard();
+      setPremarketRun({
+        status: 'success',
+        message: `Completed (${result.status ?? 'WATCHING'} · Red Team ${result.red_team_verdict ?? 'APPROVED'} R${result.revision_round ?? 1})`,
+      });
+    } catch {
+      setPremarketRun({
+        status: 'error',
+        message: 'Backend offline — cannot run premarket pipeline',
+      });
+    }
+  }, [refreshDashboard]);
 
   const pushPlaybookToTelegram = useCallback(async () => {
     setNotifyResult({ status: 'sending', message: 'Dispatching to Telegram Bot...' });
@@ -108,12 +177,15 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
   return {
     metrics,
     playbook,
+    schedulerStatus,
     selectedNode,
     inspectorOpen,
     dataSource,
     notifyResult,
+    premarketRun,
     selectNode,
     toggleInspector,
     pushPlaybookToTelegram,
+    runPremarketPipeline,
   };
 }

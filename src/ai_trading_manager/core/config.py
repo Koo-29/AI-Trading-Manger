@@ -20,7 +20,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./data/trading_manager.db"
 
     # Workflow & Deterministic Risk Guardrails
-    workflow_timezone: str = "Asia/Shanghai"
+    workflow_timezone: str = "Asia/Kuala_Lumpur"
+    enable_scheduler: bool = True
+    scheduler_poll_interval_seconds: int = 60
+    scheduler_tick_interval_seconds: float = 15.0
     default_account_balance: Decimal = Decimal("100000.00000000")
     default_risk_pct: Decimal = Decimal("0.01")
     default_atr_multiplier: Decimal = Decimal("1.20")
