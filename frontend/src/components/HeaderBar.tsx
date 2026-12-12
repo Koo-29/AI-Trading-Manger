@@ -1,0 +1,116 @@
+import { Lock, Send } from 'lucide-react';
+import type {
+  EngineMetricsResponse,
+  NotifyResult,
+  PlaybookTodayResponse,
+} from '../types/dashboard';
+
+export interface HeaderBarProps {
+  readonly metrics: EngineMetricsResponse;
+  readonly playbook: PlaybookTodayResponse;
+  readonly notifyResult: NotifyResult;
+  readonly onPushTelegram: () => Promise<void>;
+}
+
+function getNotifyBadge(notifyResult: NotifyResult): { label: string; toneClass: string } | null {
+  switch (notifyResult.status) {
+    case 'success':
+      return {
+        label: 'TG · Sent',
+        toneClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
+      };
+    case 'mocked':
+      return {
+        label: 'TG · Mock Preview',
+        toneClass: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
+      };
+    case 'error':
+      return {
+        label: 'TG · Error',
+        toneClass: 'bg-rose-500/10 border-rose-500/30 text-rose-400',
+      };
+    default:
+      return null;
+  }
+}
+
+export function HeaderBar({
+  metrics,
+  playbook,
+  notifyResult,
+  onPushTelegram,
+}: HeaderBarProps): JSX.Element {
+  const statusBadge = getNotifyBadge(notifyResult);
+
+  return (
+    <header className="shrink-0 w-full bg-surface dark:bg-surface border-b border-hairline">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+        {/* Left: Symbol + Large Bold Spot Price + Compact Stage Pill */}
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-sm font-display font-semibold tracking-tight text-ink-secondary">
+              {metrics.symbol}
+            </span>
+            <span className="text-2xl font-mono tabular-decimal font-bold tracking-tight text-ink-primary">
+              {metrics.spotPrice}
+            </span>
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-canvas border border-hairline text-ink-primary">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>07:55 AM · {playbook.status}</span>
+          </span>
+
+          <span className="text-xs font-mono text-ink-muted hidden xl:inline">
+            {metrics.tradingDate}
+          </span>
+        </div>
+
+        {/* Right: Single-Trade Risk Cap + Compact Telegram Push CTA + Status Tooltip Badge */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-canvas border border-hairline text-xs font-mono tabular-decimal text-ink-secondary">
+            <Lock className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+            <span>
+              Risk Cap{' '}
+              <strong className="text-ink-primary font-semibold">
+                ${metrics.riskBudgetUsd} / {metrics.riskBudgetPct}%
+              </strong>
+            </span>
+            <span className="text-hairline">|</span>
+            <span>
+              ATR <strong className="text-ink-primary font-semibold">{metrics.atr14}</strong>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={notifyResult.status === 'sending'}
+            onClick={() => {
+              void onPushTelegram();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>
+              {notifyResult.status === 'sending' ? 'Sending...' : 'Push Telegram'}
+            </span>
+          </button>
+
+          {statusBadge && (
+            <div className="relative group">
+              <span
+                title={notifyResult.message}
+                className={`inline-flex items-center px-2.5 py-1 rounded-md border text-[11px] font-mono cursor-help ${statusBadge.toneClass}`}
+              >
+                {statusBadge.label}
+              </span>
+              <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute right-0 top-full mt-1.5 w-64 rounded-md bg-canvas border border-hairline px-3 py-2 text-[11px] font-mono text-ink-secondary shadow-lg z-50">
+                {notifyResult.message}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

@@ -9,8 +9,11 @@ AI-assisted trading journal, position management, and notification backend built
 | [`AGENTS.md`](AGENTS.md) | Concise rules, tech stack, and exact verify commands for Antigravity agents |
 | [`SRS.md`](SRS.md) | Software Requirements Specification (functional, non-functional, data rules) |
 | [`SDD.md`](SDD.md) | Software Design Document (architecture, schema, module boundaries) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Git branching, Conventional Commits, PR, CI, and release/hotfix rules |
-| [`docs/PHASE1_VERTICAL_SLICES.md`](docs/PHASE1_VERTICAL_SLICES.md) | Phase 1 Vertical Slices & GitHub Issue specifications |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Git branching, Conventional Commits, PR, CI, Phase 2–3 slice rules, and release/hotfix flow |
+| [`RUNBOOK.md`](RUNBOOK.md) | Operational runbook for the 24-hour multi-agent gold workflow, schedule, and incident recovery |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history and upcoming vertical slice roadmap (Keep a Changelog / SemVer) |
+| [`SECURITY.md`](SECURITY.md) | Secret management, deterministic risk-control integrity, and vulnerability reporting |
+| [`docs/PHASE1_VERTICAL_SLICES.md`](docs/PHASE1_VERTICAL_SLICES.md) | Phase 1–3 Vertical Slices & GitHub Issue specifications |
 
 ## Quick Start
 
