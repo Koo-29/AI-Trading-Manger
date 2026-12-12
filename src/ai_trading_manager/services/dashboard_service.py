@@ -1,14 +1,21 @@
-"""Dashboard service orchestrating DB repositories and deterministic Risk Engine."""
+"""Dashboard service orchestrating DB repositories and deterministic Risk/Market engines."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_trading_manager.core.config import Settings, get_settings
-from ai_trading_manager.db.models.workflow import DailyPlaybook, LessonLearnedRule
+from ai_trading_manager.db.models.workflow import (
+    AgentAnalysisReport,
+    DailyPlaybook,
+    LessonLearnedRule,
+    MarketPulseSnapshot,
+)
 from ai_trading_manager.db.repositories.workflow_repo import WorkflowRepository
+from ai_trading_manager.engine.correlations import analyze_market_pulse
+from ai_trading_manager.engine.indicators import analyze_multi_timeframe_chart
 from ai_trading_manager.engine.risk_engine import (
     RiskCalibrationInput,
     RiskCalibrationResult,
@@ -30,6 +37,17 @@ from ai_trading_manager.schemas.dashboard import (
     SentimentMetricsDTO,
     TimeframeSignalDTO,
 )
+from ai_trading_manager.schemas.market import EngineRefreshResponse, TimeframeKey
+from ai_trading_manager.services.market_feed import MarketFeedClient
+
+
+def _change_direction(change_str: str) -> Literal["up", "down", "flat"]:
+    """Derive directional tag from signed percentage string."""
+    if change_str.startswith("-"):
+        return "down"
+    if change_str in {"0.00%", "+0.00%"}:
+        return "flat"
+    return "up"
 
 
 class DashboardService:
@@ -59,7 +77,10 @@ class DashboardService:
             )
         )
 
-    async def _ensure_playbook(self) -> tuple[DailyPlaybook, RiskCalibrationResult]:
+    async def _ensure_playbook(
+        self,
+        chart_report: AgentAnalysisReport | None = None,
+    ) -> tuple[DailyPlaybook, RiskCalibrationResult]:
         """Load latest playbook or deterministically seed today's baseline playbook."""
         baseline_risk = self._compute_baseline_risk()
         today_utc = datetime.now(UTC).date()
@@ -69,20 +90,167 @@ class DashboardService:
             max_position_size=baseline_risk.max_position_size,
             atr_value=baseline_risk.atr_14,
         )
+        haircut = Decimal("1.0000")
+        if chart_report is not None and "correlation_haircut" in chart_report.payload:
+            haircut = Decimal(str(chart_report.payload["correlation_haircut"]))
+
         risk = self._compute_baseline_risk(
             spot_price=playbook.spot_price,
             candidate_invalidation=playbook.invalidation_level or Decimal("2718.5000"),
             atr_14=playbook.atr_value or Decimal("18.4500"),
+            correlation_haircut=haircut,
         )
         return playbook, risk
 
+    async def refresh_engine(
+        self,
+        feed_client: MarketFeedClient | None = None,
+    ) -> EngineRefreshResponse:
+        """Fetch live cross-asset quotes & Gold bars, recompute indicators/risk, and persist."""
+        existing = await self._repo.get_latest_playbook("XAUUSD")
+        anchor_price = existing.spot_price if existing is not None else None
+
+        client = feed_client or MarketFeedClient()
+        bundle = await client.fetch_market_bundle(fallback_anchor_gold=anchor_price)
+
+        today_utc = datetime.now(UTC).date()
+        pulse = analyze_market_pulse(trading_date=today_utc, bundle=bundle)
+        chart = analyze_multi_timeframe_chart(
+            bars_1h=bundle.gold_1h_bars,
+            bars_4h=bundle.gold_4h_bars,
+            bars_1d=bundle.gold_1d_bars,
+        )
+
+        spot_price = pulse.asset_prices.get("XAUUSD", chart.timeframes["4H"].latest_close)
+        risk = self._compute_baseline_risk(
+            spot_price=spot_price,
+            candidate_invalidation=chart.candidate_invalidation,
+            atr_14=chart.primary_atr_14,
+            correlation_haircut=pulse.correlation_haircut,
+        )
+        us30y_yield = pulse.asset_prices.get("US30Y")
+
+        playbook = await self._repo.save_engine_refresh(
+            trading_date=today_utc,
+            spot_price=spot_price,
+            pulse=pulse,
+            chart=chart,
+            risk=risk,
+            fallback_reason=bundle.fallback_reason,
+            us30y_yield=us30y_yield,
+        )
+
+        return EngineRefreshResponse(
+            refreshed_at_utc=datetime.now(UTC),
+            source_status=bundle.source_status,
+            fallback_reason=bundle.fallback_reason,
+            playbook_id=playbook.id,
+            spot_price=format_decimal_4(spot_price),
+            atr_14=format_decimal_4(risk.atr_14),
+            invalidation_level=format_decimal_4(risk.invalidation_level),
+            max_position_size_oz=format_decimal_4(risk.max_position_size),
+            anomaly_detected=pulse.anomaly_detected,
+            anomaly_tags=pulse.anomaly_tags,
+        )
+
+    def _build_cross_assets(
+        self,
+        chart_report: AgentAnalysisReport | None,
+    ) -> list[CrossAssetQuoteDTO]:
+        """Build cross-asset change list from latest refresh report or baseline."""
+        if chart_report is not None and "asset_changes_pct" in chart_report.payload:
+            changes = cast(dict[str, str], chart_report.payload["asset_changes_pct"])
+            mapping = [
+                ("XAUUSD", "XAU/USD"),
+                ("DXY", "DXY"),
+                ("SPX", "SPX"),
+                ("BTCUSD", "BTC"),
+                ("USOIL", "WTI Oil"),
+            ]
+            items: list[CrossAssetQuoteDTO] = []
+            for key, display in mapping:
+                pct = changes.get(key, "0.00%")
+                items.append(
+                    CrossAssetQuoteDTO(
+                        symbol=display,
+                        change_pct=pct,
+                        direction=_change_direction(pct),
+                    )
+                )
+            return items
+
+        return [
+            CrossAssetQuoteDTO(symbol="XAU/USD", change_pct="+0.84%", direction="up"),
+            CrossAssetQuoteDTO(symbol="DXY", change_pct="+0.42%", direction="up"),
+            CrossAssetQuoteDTO(symbol="SPX", change_pct="-0.31%", direction="down"),
+            CrossAssetQuoteDTO(symbol="BTC", change_pct="+1.95%", direction="up"),
+            CrossAssetQuoteDTO(symbol="WTI Oil", change_pct="-0.60%", direction="down"),
+        ]
+
+    def _build_chart_signals(
+        self,
+        chart_report: AgentAnalysisReport | None,
+    ) -> list[TimeframeSignalDTO]:
+        """Build 1H / 4H / Daily chart signal rows from latest report or baseline."""
+        if chart_report is not None and "timeframes" in chart_report.payload:
+            tf_map = cast(dict[str, dict[str, Any]], chart_report.payload["timeframes"])
+            rows: list[TimeframeSignalDTO] = []
+            ordered: tuple[TimeframeKey, ...] = ("1H", "4H", "Daily")
+            for tf in ordered:
+                tf_data = tf_map.get(tf)
+                if tf_data is not None:
+                    rows.append(
+                        TimeframeSignalDTO(
+                            timeframe=tf,
+                            macd_status=str(tf_data["macd_summary"]),
+                            ema52_level=str(tf_data["ema_52"]),
+                            bullish=bool(tf_data["bullish"]),
+                        )
+                    )
+            if rows:
+                return rows
+
+        return [
+            TimeframeSignalDTO(
+                timeframe="1H",
+                macd_status="1H Bullish Momentum",
+                ema52_level="2736.1000",
+                bullish=True,
+            ),
+            TimeframeSignalDTO(
+                timeframe="4H",
+                macd_status="4H Golden Cross Above Zero",
+                ema52_level="2728.4000",
+                bullish=True,
+            ),
+            TimeframeSignalDTO(
+                timeframe="Daily",
+                macd_status="Bullish Trend Intact",
+                ema52_level="2694.1500",
+                bullish=True,
+            ),
+        ]
+
     async def get_engine_metrics(self) -> EngineMetricsResponse:
         """Build GET /api/v1/engine/metrics with exact Decimal strings."""
-        playbook, risk = await self._ensure_playbook()
-        pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
+        chart_report = await self._repo.get_latest_chart_report("XAUUSD")
+        playbook, risk = await self._ensure_playbook(chart_report=chart_report)
+        pulse: MarketPulseSnapshot | None = await self._repo.get_latest_market_pulse(
+            playbook.symbol
+        )
+
         corr_xau_dxy = pulse.corr_xau_dxy if pulse is not None else Decimal("0.4100")
         corr_sign = "+" if corr_xau_dxy >= Decimal("0") else ""
-        poll_time = datetime.now(UTC).strftime("%H:%M:%S UTC")
+        poll_time = (
+            pulse.scanned_at.strftime("%H:%M:%S UTC")
+            if pulse is not None
+            else datetime.now(UTC).strftime("%H:%M:%S UTC")
+        )
+        anomaly_label = (
+            str(chart_report.payload["anomaly_label"])
+            if chart_report is not None and "anomaly_label" in chart_report.payload
+            else f"Anomaly: Gold & DXY Co-Rally (corr {corr_sign}{corr_xau_dxy:.2f})"
+        )
 
         return EngineMetricsResponse(
             symbol="XAU/USD",
@@ -97,44 +265,22 @@ class DashboardService:
                 self._settings.telegram_bot_token and self._settings.telegram_chat_id
             ),
             last_poll_time=poll_time,
-            cross_assets=[
-                CrossAssetQuoteDTO(symbol="XAU/USD", change_pct="+0.84%", direction="up"),
-                CrossAssetQuoteDTO(symbol="DXY", change_pct="+0.42%", direction="up"),
-                CrossAssetQuoteDTO(symbol="SPX", change_pct="-0.31%", direction="down"),
-                CrossAssetQuoteDTO(symbol="BTC", change_pct="+1.95%", direction="up"),
-                CrossAssetQuoteDTO(symbol="WTI Oil", change_pct="-0.60%", direction="down"),
-            ],
+            cross_assets=self._build_cross_assets(chart_report),
             anomaly_alert=AnomalyAlertDTO(
                 detected=pulse.anomaly_detected if pulse is not None else True,
-                label=f"Anomaly: Gold & DXY Co-Rally (corr {corr_sign}{corr_xau_dxy:.2f})",
+                label=anomaly_label,
                 corr_xau_dxy=f"{corr_sign}{format_decimal_4(corr_xau_dxy)}",
             ),
-            chart_signals=[
-                TimeframeSignalDTO(
-                    timeframe="1H",
-                    macd_status="1H Bullish Momentum",
-                    ema52_level="2736.1000",
-                    bullish=True,
-                ),
-                TimeframeSignalDTO(
-                    timeframe="4H",
-                    macd_status="4H Golden Cross Above Zero",
-                    ema52_level="2728.4000",
-                    bullish=True,
-                ),
-                TimeframeSignalDTO(
-                    timeframe="Daily",
-                    macd_status="Bullish Trend Intact",
-                    ema52_level="2694.1500",
-                    bullish=True,
-                ),
-            ],
+            chart_signals=self._build_chart_signals(chart_report),
         )
 
     async def get_playbook_today(self) -> PlaybookTodayResponse:
         """Build GET /api/v1/playbooks/today with persisted DB state and Decimal risk lock."""
-        playbook, risk = await self._ensure_playbook()
+        chart_report = await self._repo.get_latest_chart_report("XAUUSD")
+        playbook, risk = await self._ensure_playbook(chart_report=chart_report)
+        pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
         lessons = await self._repo.list_active_lessons(playbook.symbol)
+
         top_lesson = lessons[0].rule_text if lessons else "DXY > 105.20 -> Reduce Long 50%"
         inv_str = format_decimal_4(risk.invalidation_level)
         max_size_str = format_decimal_4(risk.max_position_size)
@@ -161,50 +307,49 @@ class DashboardService:
                 )
             )
 
-        node_payloads: dict[str, dict[str, Any]] = {
-            "engine/risk": {
-                "node": "engine/risk",
-                "schema": "RiskCalibrationResult",
+        us30y_yield_str = (
+            str(chart_report.payload["us30y_yield"])
+            if chart_report is not None and "us30y_yield" in chart_report.payload
+            else "4.4820%"
+        )
+
+        correlations_payload: dict[str, Any] = {
+            "node": "engine/correlations",
+            "schema": "CorrelationPulseOutput",
+            "deterministic": True,
+            "zero_llm": True,
+            "trading_date": playbook.trading_date.isoformat(),
+            "source_status": (
+                str(chart_report.payload.get("source_status", "SEED"))
+                if chart_report is not None
+                else "SEED"
+            ),
+            "corr_xau_dxy": format_decimal_4(pulse.corr_xau_dxy) if pulse else "0.4100",
+            "corr_xau_btc": format_decimal_4(pulse.corr_xau_btc) if pulse else "0.5200",
+            "corr_xau_equities": (
+                format_decimal_4(pulse.corr_xau_equities) if pulse else "-0.1800"
+            ),
+            "anomaly_detected": pulse.anomaly_detected if pulse else True,
+            "anomaly_tags": pulse.anomaly_tags if pulse else ["GOLD_DXY_CO_RALLY"],
+        }
+
+        if chart_report is not None and "timeframes" in chart_report.payload:
+            indicators_payload: dict[str, Any] = {
+                "node": "engine/indicators",
+                "schema": "MultiTimeframeChartOutput",
                 "deterministic": True,
                 "zero_llm": True,
-                "risk_budget_pct": f"{risk.risk_budget_pct:.2f}",
-                "risk_budget_usd": f"{risk.risk_budget_usd:.2f}",
                 "atr_14": format_decimal_4(risk.atr_14),
-                "stop_distance": format_decimal_4(risk.stop_distance),
-                "correlation_haircut": format_decimal_4(risk.correlation_haircut),
-                "invalidation_level": inv_str,
-                "max_position_size": max_size_str,
-            },
-            "engine/correlations": {
-                "node": "engine/correlations",
-                "schema": "MarketPulseOutput",
-                "deterministic": True,
-                "zero_llm": True,
-                "trading_date": playbook.trading_date.isoformat(),
-                "corr_xau_dxy": "0.4100",
-                "anomaly_detected": True,
-                "anomaly_tags": ["GOLD_DXY_CO_RALLY"],
-            },
-            "agents/news": {
-                "node": "agents/news",
-                "schema": "AnalystReportOutput",
-                "deterministic": False,
-                "bias": "BULLISH",
-                "catalysts": [
-                    "Central Bank Gold Reserve Buying",
-                    "US CPI Print Preview (13:30 UTC)",
-                    "Geopolitical Safe-Haven Bid",
-                ],
-            },
-            "agents/macro": {
-                "node": "agents/macro",
-                "schema": "AnalystReportOutput",
-                "deterministic": False,
-                "ust_30y_yield": "4.4820",
-                "rate_cut_prob_pct": "68.50",
-                "regime_classification": "MACRO_NARRATIVE_SHIFT",
-            },
-            "engine/indicators": {
+                "breakout_level": chart_report.payload.get("breakout_level"),
+                "pullback_zone": (
+                    f"{chart_report.payload.get('pullback_low')} – "
+                    f"{chart_report.payload.get('pullback_high')}"
+                ),
+                "target_level": chart_report.payload.get("target_level"),
+                "timeframes": chart_report.payload["timeframes"],
+            }
+        else:
+            indicators_payload = {
                 "node": "engine/indicators",
                 "schema": "ChartTechnicalsOutput",
                 "deterministic": True,
@@ -221,7 +366,43 @@ class DashboardService:
                     "Daily": "2694.1500",
                 },
                 "atr_14": format_decimal_4(risk.atr_14),
+            }
+
+        node_payloads: dict[str, dict[str, Any]] = {
+            "engine/risk": {
+                "node": "engine/risk",
+                "schema": "RiskCalibrationResult",
+                "deterministic": True,
+                "zero_llm": True,
+                "risk_budget_pct": f"{risk.risk_budget_pct:.2f}",
+                "risk_budget_usd": f"{risk.risk_budget_usd:.2f}",
+                "atr_14": format_decimal_4(risk.atr_14),
+                "stop_distance": format_decimal_4(risk.stop_distance),
+                "correlation_haircut": format_decimal_4(risk.correlation_haircut),
+                "invalidation_level": inv_str,
+                "max_position_size": max_size_str,
             },
+            "engine/correlations": correlations_payload,
+            "agents/news": {
+                "node": "agents/news",
+                "schema": "AnalystReportOutput",
+                "deterministic": False,
+                "bias": "BULLISH",
+                "catalysts": [
+                    "Central Bank Gold Reserve Buying",
+                    "US CPI Print Preview (13:30 UTC)",
+                    "Geopolitical Safe-Haven Bid",
+                ],
+            },
+            "agents/macro": {
+                "node": "agents/macro",
+                "schema": "AnalystReportOutput",
+                "deterministic": False,
+                "ust_30y_yield": us30y_yield_str.rstrip("%"),
+                "rate_cut_prob_pct": "68.50",
+                "regime_classification": "MACRO_NARRATIVE_SHIFT",
+            },
+            "engine/indicators": indicators_payload,
             "agents/sentiment": {
                 "node": "agents/sentiment",
                 "schema": "AnalystReportOutput",
@@ -281,7 +462,7 @@ class DashboardService:
                 "Geopolitical Safe-Haven Bid",
             ],
             macro_metrics=MacroMetricsDTO(
-                ust30y_yield="4.4820%",
+                ust30y_yield=us30y_yield_str,
                 rate_cut_prob_pct="68.50%",
                 regime_tag="Macro Narrative Shift",
             ),

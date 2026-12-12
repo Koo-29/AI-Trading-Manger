@@ -2,18 +2,22 @@
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_trading_manager.db.models.enums import PlaybookStatus, RedTeamVerdict
+from ai_trading_manager.db.models.enums import AgentType, PlaybookStatus, RedTeamVerdict
 from ai_trading_manager.db.models.workflow import (
+    AgentAnalysisReport,
     DailyPlaybook,
     LessonLearnedRule,
     MarketPulseSnapshot,
     RedTeamReview,
 )
+from ai_trading_manager.engine.risk_engine import RiskCalibrationResult, format_decimal_4
+from ai_trading_manager.schemas.market import CorrelationPulseOutput, MultiTimeframeChartOutput
 
 
 class WorkflowRepository:
@@ -64,6 +68,152 @@ class WorkflowRepository:
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_latest_chart_report(self, symbol: str = "XAUUSD") -> AgentAnalysisReport | None:
+        """Fetch the latest deterministic multi-timeframe Chart Engine report."""
+        stmt = (
+            select(AgentAnalysisReport)
+            .where(
+                AgentAnalysisReport.symbol == symbol,
+                AgentAnalysisReport.agent_type == AgentType.CHART,
+            )
+            .order_by(AgentAnalysisReport.created_at.desc(), AgentAnalysisReport.id.desc())
+            .limit(1)
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def save_engine_refresh(
+        self,
+        trading_date: date,
+        spot_price: Decimal,
+        pulse: CorrelationPulseOutput,
+        chart: MultiTimeframeChartOutput,
+        risk: RiskCalibrationResult,
+        fallback_reason: str | None,
+        us30y_yield: Decimal | None,
+    ) -> DailyPlaybook:
+        """Persist latest Market Pulse, Chart indicators, and Risk-locked DailyPlaybook."""
+        playbook = await self.get_latest_playbook("XAUUSD")
+        if playbook is None:
+            playbook = await self.seed_default_session_if_empty(
+                trading_date=trading_date,
+                invalidation_level=risk.invalidation_level,
+                max_position_size=risk.max_position_size,
+                atr_value=risk.atr_14,
+            )
+
+        breakout_str = format_decimal_4(chart.breakout_level)
+        target_str = format_decimal_4(chart.target_level)
+        pb_low_str = format_decimal_4(chart.pullback_low)
+        pb_high_str = format_decimal_4(chart.pullback_high)
+        tf_4h = chart.timeframes["4H"]
+
+        playbook.spot_price = spot_price
+        playbook.breakout_price = chart.breakout_level
+        playbook.target_price = chart.target_level
+        playbook.invalidation_level = risk.invalidation_level
+        playbook.max_position_size = risk.max_position_size
+        playbook.atr_value = risk.atr_14
+        playbook.scenarios_json = [
+            {
+                "code": "A",
+                "title": "[A] Breakout — Hold Key Level -> Trend Long",
+                "badge": "PRIMARY",
+                "variant": "emerald",
+                "condition": f"XAU/USD >= {breakout_str} (4H {tf_4h.macd.summary_label})",
+                "target_price": target_str,
+            },
+            {
+                "code": "B",
+                "title": "[B] Pullback — Hold Support -> Wait Confirmation",
+                "badge": "WATCHING",
+                "variant": "cyan",
+                "condition": "Retest EMA 52 dynamic support without closing below",
+                "watch_zone": f"{pb_low_str} – {pb_high_str}",
+                "confirmation_note": (
+                    f"1H close vs EMA 52 ({format_decimal_4(chart.timeframes['1H'].ema_52)})"
+                ),
+            },
+            {
+                "code": "C",
+                "title": "[C] Breakdown — Break Invalidation -> Stand Aside",
+                "badge": "HARD LOCK",
+                "variant": "coral",
+                "condition": "Break below deterministic Risk Engine invalidation floor",
+                "action_text": "No Trade / Exit All Longs",
+            },
+            {
+                "code": "HEDGE",
+                "title": "[+] Hedge Patch — DXY Strength -> Reduce Size 50%",
+                "badge": "RED TEAM",
+                "variant": "amber",
+                "condition": "If DXY > 105.2000 -> Cut exposure 50%",
+                "added_by": "Added by Red Team Loop · Round 1",
+            },
+        ]
+
+        snapshot = MarketPulseSnapshot(
+            trading_date=trading_date,
+            symbol="XAUUSD",
+            asset_prices={k: format_decimal_4(v) for k, v in pulse.asset_prices.items()},
+            corr_xau_dxy=pulse.corr_xau_dxy,
+            corr_xau_btc=pulse.corr_xau_btc,
+            corr_xau_equities=pulse.corr_xau_equities,
+            anomaly_detected=pulse.anomaly_detected,
+            anomaly_tags=pulse.anomaly_tags,
+        )
+
+        tf_payload: dict[str, dict[str, Any]] = {}
+        for tf_name, tf_data in chart.timeframes.items():
+            tf_payload[tf_name] = {
+                "latest_close": format_decimal_4(tf_data.latest_close),
+                "ema_52": format_decimal_4(tf_data.ema_52),
+                "ema_52_bias": tf_data.ema_52_bias,
+                "ema_52_deviation_pct": f"{tf_data.ema_52_deviation_pct:.2f}",
+                "atr_14": format_decimal_4(tf_data.atr_14),
+                "macd_line": format_decimal_4(tf_data.macd.macd_line),
+                "signal_line": format_decimal_4(tf_data.macd.signal_line),
+                "histogram": format_decimal_4(tf_data.macd.histogram),
+                "cross_state": tf_data.macd.cross_state,
+                "divergence": tf_data.macd.divergence,
+                "macd_summary": tf_data.macd.summary_label,
+                "bullish": tf_data.bullish,
+            }
+
+        changes_str: dict[str, str] = {}
+        for sym, chg in pulse.asset_changes_pct.items():
+            sign = "+" if chg > Decimal("0") else ""
+            changes_str[sym] = f"{sign}{chg:.2f}%"
+
+        report = AgentAnalysisReport(
+            trading_date=trading_date,
+            symbol="XAUUSD",
+            agent_type=AgentType.CHART,
+            summary=f"{tf_4h.macd.summary_label} · 4H EMA 52 {format_decimal_4(tf_4h.ema_52)}",
+            bias="BULLISH" if tf_4h.bullish else "BEARISH",
+            is_deterministic=True,
+            payload={
+                "source_status": pulse.source_status,
+                "fallback_reason": fallback_reason,
+                "asset_prices": {k: format_decimal_4(v) for k, v in pulse.asset_prices.items()},
+                "asset_changes_pct": changes_str,
+                "anomaly_label": pulse.anomaly_label,
+                "anomaly_tags": pulse.anomaly_tags,
+                "correlation_haircut": format_decimal_4(risk.correlation_haircut),
+                "us30y_yield": f"{us30y_yield:.4f}%" if us30y_yield is not None else "4.4820%",
+                "timeframes": tf_payload,
+                "pullback_low": pb_low_str,
+                "pullback_high": pb_high_str,
+                "breakout_level": breakout_str,
+                "target_level": target_str,
+            },
+        )
+
+        self._session.add_all([snapshot, report])
+        await self._session.commit()
+        await self._session.refresh(playbook)
+        return playbook
 
     async def seed_default_session_if_empty(
         self,
