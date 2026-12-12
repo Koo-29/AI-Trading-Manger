@@ -18,6 +18,7 @@ from ai_trading_manager.db.models import (  # noqa: F401
     LessonLearnedRule,
     MarketPulseSnapshot,
     RedTeamReview,
+    TriggerEvent,
 )
 from ai_trading_manager.db.session import engine, get_db_session
 from ai_trading_manager.schemas.dashboard import HealthResponse

@@ -61,6 +61,10 @@ class DailyPlaybook(TimestampMixin, Base):
         back_populates="playbook",
         cascade="all, delete-orphan",
     )
+    triggers: Mapped[list["TriggerEvent"]] = relationship(
+        back_populates="playbook",
+        cascade="all, delete-orphan",
+    )
     lessons: Mapped[list["LessonLearnedRule"]] = relationship(back_populates="source_playbook")
 
 
@@ -158,3 +162,31 @@ class AgentAnalysisReport(Base):
         default=utc_now,
         nullable=False,
     )
+
+
+class TriggerEvent(Base):
+    """Deterministic 24/7 Trigger Engine alert emitted when a scenario/risk rule fires."""
+
+    __tablename__ = "trigger_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    playbook_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("daily_playbooks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    scenario_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    direction: Mapped[str] = mapped_column(String(16), nullable=False)
+    trigger_price: Mapped[Decimal] = mapped_column(NUMERIC_MONEY, nullable=False)
+    invalidation_level: Mapped[Decimal] = mapped_column(NUMERIC_MONEY, nullable=False)
+    max_position_size: Mapped[Decimal] = mapped_column(NUMERIC_MONEY, nullable=False)
+    rule_matched: Mapped[str] = mapped_column(String(255), nullable=False)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        nullable=False,
+    )
+
+    playbook: Mapped[DailyPlaybook] = relationship(back_populates="triggers")

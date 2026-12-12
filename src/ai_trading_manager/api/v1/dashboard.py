@@ -14,6 +14,11 @@ from ai_trading_manager.schemas.dashboard import (
     PlaybookTodayResponse,
 )
 from ai_trading_manager.schemas.market import EngineRefreshResponse
+from ai_trading_manager.schemas.trigger import (
+    TriggerEvaluateRequest,
+    TriggerEvaluateResponse,
+    TriggerEventDTO,
+)
 from ai_trading_manager.services.dashboard_service import DashboardService
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
@@ -56,3 +61,23 @@ async def list_lessons(session: DbSession) -> list[LessonRuleResponse]:
     """Return active post-mortem Lessons Learned rules."""
     service = DashboardService(session)
     return await service.list_lessons()
+
+
+@router.post("/triggers/evaluate", response_model=TriggerEvaluateResponse)
+async def evaluate_triggers(
+    payload: TriggerEvaluateRequest,
+    session: DbSession,
+) -> TriggerEvaluateResponse:
+    """Evaluate 24/7 deterministic Scenario A/B/C & Hedge rules (silent when unmet)."""
+    service = DashboardService(session)
+    return await service.evaluate_triggers(payload)
+
+
+@router.get("/playbooks/{playbook_id}/triggers", response_model=list[TriggerEventDTO])
+async def list_playbook_triggers(
+    playbook_id: int,
+    session: DbSession,
+) -> list[TriggerEventDTO]:
+    """Return persisted 24/7 TriggerEvent records for a DailyPlaybook."""
+    service = DashboardService(session)
+    return await service.list_trigger_events(playbook_id)

@@ -209,3 +209,49 @@ async def test_engine_refresh_graceful_fallback_on_timeout(
     assert body["fallback_reason"] is not None
     assert Decimal(body["spot_price"]) > Decimal("0")
     assert Decimal(body["max_position_size_oz"]) > Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_trigger_evaluate_silent_then_breakout_and_cooldown(client: AsyncClient) -> None:
+    """Silent tick is no-op; breakout transitions to TRIGGERED and suppresses repeats."""
+    silent_res = await client.post(
+        "/api/v1/triggers/evaluate",
+        json={"current_price": "2740.0000", "dxy_price": "104.5000"},
+    )
+    assert silent_res.status_code == 200
+    silent_body = silent_res.json()
+    assert silent_body["silent"] is True
+    assert silent_body["triggered_count"] == 0
+    assert silent_body["telegram_dispatched"] is False
+    assert silent_body["telegram_mode"] == "silent"
+
+    empty_list = await client.get("/api/v1/playbooks/1/triggers")
+    assert empty_list.status_code == 200
+    assert empty_list.json() == []
+
+    breakout_res = await client.post(
+        "/api/v1/triggers/evaluate",
+        json={"current_price": "2750.0000", "dxy_price": "104.5000"},
+    )
+    assert breakout_res.status_code == 200
+    breakout_body = breakout_res.json()
+    assert breakout_body["silent"] is False
+    assert breakout_body["triggered_count"] == 1
+    assert breakout_body["playbook_status"] == "TRIGGERED"
+    assert breakout_body["telegram_dispatched"] is True
+    assert breakout_body["events"][0]["scenario_code"] == "A"
+    assert breakout_body["events"][0]["trigger_price"] == "2750.0000"
+
+    persisted_list = await client.get("/api/v1/playbooks/1/triggers")
+    assert persisted_list.status_code == 200
+    assert len(persisted_list.json()) == 1
+
+    repeat_res = await client.post(
+        "/api/v1/triggers/evaluate",
+        json={"current_price": "2751.0000", "dxy_price": "104.5000"},
+    )
+    assert repeat_res.status_code == 200
+    repeat_body = repeat_res.json()
+    assert repeat_body["silent"] is True
+    assert repeat_body["triggered_count"] == 0
+    assert repeat_body["suppressed_codes"] == ["A"]
