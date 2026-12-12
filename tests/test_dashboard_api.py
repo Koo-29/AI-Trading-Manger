@@ -1,7 +1,46 @@
 """Integration tests for /health and /api/v1/* dashboard endpoints."""
 
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
 import pytest
 from httpx import AsyncClient
+
+from ai_trading_manager.services.market_feed import MarketFeedClient
+
+
+def _build_yahoo_chart_payload(
+    symbol: str,
+    closes: list[float],
+    step_hours: int = 24,
+) -> dict[str, Any]:
+    start = datetime(2026, 9, 1, tzinfo=UTC)
+    timestamps = [
+        int((start + timedelta(hours=step_hours * i)).timestamp()) for i in range(len(closes))
+    ]
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {"symbol": symbol, "regularMarketPrice": closes[-1]},
+                    "timestamp": timestamps,
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": [c - 1.0 for c in closes],
+                                "high": [c + 6.0 for c in closes],
+                                "low": [c - 6.0 for c in closes],
+                                "close": closes,
+                                "volume": [1000 for _ in closes],
+                            }
+                        ]
+                    },
+                }
+            ]
+        }
+    }
 
 
 @pytest.mark.asyncio
@@ -70,3 +109,103 @@ async def test_bot_notify_endpoint(client: AsyncClient) -> None:
     assert body["dispatched"] is True
     assert body["mode"] in {"dry_run", "telegram"}
     assert "XAU/USD" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_engine_refresh_with_mocked_yahoo_feed(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /api/v1/engine/refresh computes live indicators/correlations and updates API state."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        interval = request.url.params.get("interval", "1d")
+        range_param = request.url.params.get("range", "6mo")
+
+        if "GC%3DF" in path or "GC=F" in path:
+            if interval == "1h" and range_param == "3mo":
+                closes = [2700.0 + (i * 0.6) for i in range(240)]
+                return httpx.Response(200, json=_build_yahoo_chart_payload("GC=F", closes, 1))
+            if interval == "1h":
+                closes = [2760.0 + (i * 1.25) for i in range(72)]
+                return httpx.Response(200, json=_build_yahoo_chart_payload("GC=F", closes, 1))
+            closes = [2680.0 + (i * 2.5) for i in range(68)]
+            return httpx.Response(200, json=_build_yahoo_chart_payload("GC=F", closes, 24))
+        if "DX-Y.NYB" in path:
+            closes = [100.0 + (i * 0.08) for i in range(68)]
+            return httpx.Response(200, json=_build_yahoo_chart_payload("DX-Y.NYB", closes, 24))
+        if "%5EGSPC" in path or "^GSPC" in path:
+            closes = [5900.0 + (i * 2.0) for i in range(68)]
+            return httpx.Response(200, json=_build_yahoo_chart_payload("^GSPC", closes, 24))
+        if "BTC-USD" in path:
+            closes = [92000.0 + (i * 80.0) for i in range(68)]
+            return httpx.Response(200, json=_build_yahoo_chart_payload("BTC-USD", closes, 24))
+        if "CL%3DF" in path or "CL=F" in path:
+            closes = [72.0 - (i * 0.03) for i in range(68)]
+            return httpx.Response(200, json=_build_yahoo_chart_payload("CL=F", closes, 24))
+        if "%5ETYX" in path or "^TYX" in path:
+            closes = [43.5 + (i * 0.02) for i in range(68)]
+            return httpx.Response(200, json=_build_yahoo_chart_payload("^TYX", closes, 24))
+        return httpx.Response(404)
+
+    mock_transport = httpx.MockTransport(handler)
+    orig_init = MarketFeedClient.__init__
+
+    def _patched_init(self: MarketFeedClient, **kwargs: Any) -> None:
+        kwargs["transport"] = mock_transport
+        orig_init(self, **kwargs)
+
+    monkeypatch.setattr(MarketFeedClient, "__init__", _patched_init)
+
+    refresh_res = await client.post("/api/v1/engine/refresh")
+    assert refresh_res.status_code == 200
+    refreshed = refresh_res.json()
+
+    assert refreshed["source_status"] == "LIVE"
+    assert refreshed["spot_price"] == "2848.7500"
+    assert refreshed["anomaly_detected"] is True
+    assert Decimal(refreshed["atr_14"]) > Decimal("0")
+    assert Decimal(refreshed["max_position_size_oz"]) > Decimal("0")
+
+    metrics_res = await client.get("/api/v1/engine/metrics")
+    assert metrics_res.status_code == 200
+    metrics = metrics_res.json()
+    assert metrics["spotPrice"] == "2848.7500"
+    assert metrics["hardInvalidationLevel"] == refreshed["invalidation_level"]
+    assert metrics["maxPositionSizeOz"] == refreshed["max_position_size_oz"]
+
+    playbook_res = await client.get("/api/v1/playbooks/today")
+    assert playbook_res.status_code == 200
+    playbook = playbook_res.json()
+    assert playbook["nodePayloads"]["engine/correlations"]["source_status"] == "LIVE"
+    assert "4H" in playbook["nodePayloads"]["engine/indicators"]["timeframes"]
+    assert playbook["macroMetrics"]["ust30yYield"].endswith("%")
+
+
+@pytest.mark.asyncio
+async def test_engine_refresh_graceful_fallback_on_timeout(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upstream timeouts fall back cleanly to valid Decimal snapshot with HTTP 200."""
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("simulated timeout", request=request)
+
+    mock_transport = httpx.MockTransport(timeout_handler)
+    orig_init = MarketFeedClient.__init__
+
+    def _patched_init(self: MarketFeedClient, **kwargs: Any) -> None:
+        kwargs["transport"] = mock_transport
+        orig_init(self, **kwargs)
+
+    monkeypatch.setattr(MarketFeedClient, "__init__", _patched_init)
+
+    refresh_res = await client.post("/api/v1/engine/refresh")
+    assert refresh_res.status_code == 200
+    body = refresh_res.json()
+    assert body["source_status"] == "FALLBACK"
+    assert body["fallback_reason"] is not None
+    assert Decimal(body["spot_price"]) > Decimal("0")
+    assert Decimal(body["max_position_size_oz"]) > Decimal("0")

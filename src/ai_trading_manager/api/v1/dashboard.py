@@ -13,6 +13,7 @@ from ai_trading_manager.schemas.dashboard import (
     LessonRuleResponse,
     PlaybookTodayResponse,
 )
+from ai_trading_manager.schemas.market import EngineRefreshResponse
 from ai_trading_manager.services.dashboard_service import DashboardService
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
@@ -24,6 +25,13 @@ async def get_engine_metrics(session: DbSession) -> EngineMetricsResponse:
     """Return deterministic Decimal risk metrics, cross-asset pulse, and chart signals."""
     service = DashboardService(session)
     return await service.get_engine_metrics()
+
+
+@router.post("/engine/refresh", response_model=EngineRefreshResponse)
+async def refresh_engine_metrics(session: DbSession) -> EngineRefreshResponse:
+    """Fetch live cross-asset quotes & Gold bars, recompute indicators/risk, and persist."""
+    service = DashboardService(session)
+    return await service.refresh_engine()
 
 
 @router.get("/playbooks/today", response_model=PlaybookTodayResponse, response_model_by_alias=True)
