@@ -5,7 +5,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ai_trading_manager.agents.orchestrator import AgentOrchestrator
 from ai_trading_manager.db.session import get_db_session
+from ai_trading_manager.schemas.agents import (
+    DailyReviewRequest,
+    DailyReviewResponse,
+    PremarketRunRequest,
+    PremarketRunResponse,
+    RedTeamReviewDTO,
+)
 from ai_trading_manager.schemas.dashboard import (
     BotNotifyRequest,
     BotNotifyResponse,
@@ -81,3 +89,33 @@ async def list_playbook_triggers(
     """Return persisted 24/7 TriggerEvent records for a DailyPlaybook."""
     service = DashboardService(session)
     return await service.list_trigger_events(playbook_id)
+
+
+@router.get("/playbooks/{playbook_id}/reviews", response_model=list[RedTeamReviewDTO])
+async def list_playbook_reviews(
+    playbook_id: int,
+    session: DbSession,
+) -> list[RedTeamReviewDTO]:
+    """Return Red Team adversarial audit rounds for a DailyPlaybook."""
+    service = DashboardService(session)
+    return await service.list_red_team_reviews(playbook_id)
+
+
+@router.post("/agents/run-premarket", response_model=PremarketRunResponse)
+async def run_premarket_agents(
+    payload: PremarketRunRequest,
+    session: DbSession,
+) -> PremarketRunResponse:
+    """Execute 24h pre-market pipeline: Engine -> Analysts -> Strategist<->RedTeam -> Risk."""
+    orchestrator = AgentOrchestrator(session)
+    return await orchestrator.run_premarket_pipeline(payload)
+
+
+@router.post("/agents/run-review", response_model=DailyReviewResponse)
+async def run_daily_review_agent(
+    payload: DailyReviewRequest,
+    session: DbSession,
+) -> DailyReviewResponse:
+    """Execute next-day Reviewer post-mortem and persist new Lessons Learned rules."""
+    orchestrator = AgentOrchestrator(session)
+    return await orchestrator.run_daily_review(payload)

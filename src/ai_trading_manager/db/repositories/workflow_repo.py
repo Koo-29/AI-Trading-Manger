@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ from ai_trading_manager.db.models.workflow import (
     TriggerEvent,
 )
 from ai_trading_manager.engine.risk_engine import RiskCalibrationResult, format_decimal_4
+from ai_trading_manager.schemas.agents import LessonCandidateDTO, RedTeamAuditOutput
 from ai_trading_manager.schemas.market import CorrelationPulseOutput, MultiTimeframeChartOutput
 from ai_trading_manager.schemas.trigger import TriggerMatch
 
@@ -381,3 +382,133 @@ class WorkflowRepository:
         await self._session.commit()
         await self._session.refresh(playbook)
         return playbook
+
+    async def get_playbook_by_id(self, playbook_id: int) -> DailyPlaybook | None:
+        """Fetch a DailyPlaybook by primary key."""
+        stmt = select(DailyPlaybook).where(DailyPlaybook.id == playbook_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def save_playbook(self, playbook: DailyPlaybook) -> DailyPlaybook:
+        """Commit mutations on a DailyPlaybook and refresh from DB."""
+        await self._session.commit()
+        await self._session.refresh(playbook)
+        return playbook
+
+    async def update_playbook_status(
+        self,
+        playbook: DailyPlaybook,
+        status: PlaybookStatus,
+    ) -> DailyPlaybook:
+        """Transition a DailyPlaybook to a new PlaybookStatus."""
+        playbook.status = status
+        await self._session.commit()
+        await self._session.refresh(playbook)
+        return playbook
+
+    async def get_latest_agent_report(
+        self,
+        agent_type: AgentType,
+        symbol: str = "XAUUSD",
+    ) -> AgentAnalysisReport | None:
+        """Fetch the latest AgentAnalysisReport for a specific agent type."""
+        stmt = (
+            select(AgentAnalysisReport)
+            .where(
+                AgentAnalysisReport.symbol == symbol,
+                AgentAnalysisReport.agent_type == agent_type,
+            )
+            .order_by(AgentAnalysisReport.created_at.desc(), AgentAnalysisReport.id.desc())
+            .limit(1)
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def save_agent_report(
+        self,
+        trading_date: date,
+        agent_type: AgentType,
+        summary: str,
+        bias: str,
+        payload: dict[str, Any],
+        is_deterministic: bool,
+        symbol: str = "XAUUSD",
+    ) -> AgentAnalysisReport:
+        """Persist an AgentAnalysisReport row for any deterministic or generative node."""
+        report = AgentAnalysisReport(
+            trading_date=trading_date,
+            symbol=symbol,
+            agent_type=agent_type,
+            summary=summary,
+            bias=bias,
+            payload=payload,
+            is_deterministic=is_deterministic,
+        )
+        self._session.add(report)
+        await self._session.commit()
+        await self._session.refresh(report)
+        return report
+
+    async def clear_red_team_reviews(self, playbook_id: int) -> None:
+        """Delete existing RedTeamReview rows before starting a fresh pre-market audit loop."""
+        stmt = delete(RedTeamReview).where(RedTeamReview.playbook_id == playbook_id)
+        await self._session.execute(stmt)
+        await self._session.commit()
+
+    async def save_red_team_review(
+        self,
+        playbook_id: int,
+        revision_round: int,
+        audit: RedTeamAuditOutput,
+    ) -> RedTeamReview:
+        """Persist a RedTeamReview audit round for a DailyPlaybook."""
+        verdict_enum = (
+            RedTeamVerdict.APPROVED if audit.verdict == "APPROVED" else RedTeamVerdict.REJECTED
+        )
+        review = RedTeamReview(
+            playbook_id=playbook_id,
+            revision_round=revision_round,
+            verdict=verdict_enum,
+            bear_case_summary=audit.bear_case_summary,
+            flaws_found=audit.flaws,
+            required_hedges=audit.required_hedges,
+            referenced_lesson_ids=audit.referenced_lesson_ids,
+        )
+        self._session.add(review)
+        await self._session.commit()
+        await self._session.refresh(review)
+        return review
+
+    async def list_red_team_reviews(self, playbook_id: int) -> list[RedTeamReview]:
+        """List all RedTeamReview rounds for a playbook ordered by revision_round."""
+        stmt = (
+            select(RedTeamReview)
+            .where(RedTeamReview.playbook_id == playbook_id)
+            .order_by(RedTeamReview.revision_round.asc(), RedTeamReview.id.asc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def create_lesson_rules(
+        self,
+        source_playbook_id: int,
+        lessons: list[LessonCandidateDTO],
+        symbol: str = "XAUUSD",
+    ) -> list[LessonLearnedRule]:
+        """Persist newly distilled LessonLearnedRule entries from post-mortem review."""
+        created: list[LessonLearnedRule] = []
+        for item in lessons:
+            rule = LessonLearnedRule(
+                source_playbook_id=source_playbook_id,
+                symbol=symbol,
+                category=item.category,
+                rule_text=item.rule_text,
+                confidence_weight=item.confidence_weight,
+                is_active=True,
+            )
+            self._session.add(rule)
+            created.append(rule)
+        await self._session.commit()
+        for rule in created:
+            await self._session.refresh(rule)
+        return created
