@@ -1,0 +1,32 @@
+"""Domain enums for Playbook state machine and multi-agent workflow."""
+
+from enum import StrEnum
+
+
+class PlaybookStatus(StrEnum):
+    """Lifecycle states of a daily gold trading playbook."""
+
+    DRAFT = "DRAFT"
+    RED_TEAM_REVIEW = "RED_TEAM_REVIEW"
+    REJECTED = "REJECTED"
+    RISK_APPROVED = "RISK_APPROVED"
+    WATCHING = "WATCHING"
+    TRIGGERED = "TRIGGERED"
+    REVIEWED = "REVIEWED"
+    FAILED = "FAILED"
+
+
+class AgentType(StrEnum):
+    """Analyst node categories contributing to a daily playbook."""
+
+    NEWS = "NEWS"
+    MACRO = "MACRO"
+    CHART = "CHART"
+    SENTIMENT = "SENTIMENT"
+
+
+class RedTeamVerdict(StrEnum):
+    """Adversarial Red Team audit decision."""
+
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"

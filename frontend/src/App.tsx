@@ -14,6 +14,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
     playbook,
     selectedNode,
     inspectorOpen,
+    dataSource,
     notifyResult,
     selectNode,
     toggleInspector,
@@ -25,6 +26,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
       <HeaderBar
         metrics={metrics}
         playbook={playbook}
+        dataSource={dataSource}
         notifyResult={notifyResult}
         onPushTelegram={pushPlaybookToTelegram}
       />

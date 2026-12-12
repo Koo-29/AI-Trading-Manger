@@ -302,24 +302,27 @@ All deterministic engine outputs and generative agent outputs must use strictly 
 ```python
 # Conceptual schema contracts in src/ai_trading_manager/schemas/workflow.py
 
+
 class MarketPulseOutput(BaseModel):
     trading_date: date
     symbol: str = "XAUUSD"
-    asset_prices: dict[str, Decimal]   # XAUUSD, DXY, SPX, BTCUSD, USOIL
+    asset_prices: dict[str, Decimal]  # XAUUSD, DXY, SPX, BTCUSD, USOIL
     corr_xau_dxy: Decimal
     corr_xau_btc: Decimal
     corr_xau_equities: Decimal
     anomaly_detected: bool
-    anomaly_tags: list[str]            # e.g., ["GOLD_DXY_CO_RALLY"]
+    anomaly_tags: list[str]  # e.g., ["GOLD_DXY_CO_RALLY"]
+
 
 class ChartTechnicalsOutput(BaseModel):
     symbol: str = "XAUUSD"
-    timeframes: list[str]              # e.g., ["15m", "1H", "4H", "1D"]
+    timeframes: list[str]  # e.g., ["15m", "1H", "4H", "1D"]
     macd_zero_line_signals: list[str]  # golden/death cross & divergences
-    ema52_levels: dict[str, Decimal]   # timeframe -> EMA 52 price level
+    ema52_levels: dict[str, Decimal]  # timeframe -> EMA 52 price level
     key_support: list[Decimal]
     key_resistance: list[Decimal]
     atr_14: Decimal
+
 
 class AnalystReportOutput(BaseModel):
     agent_type: Literal["NEWS", "MACRO", "CHART", "SENTIMENT"]
@@ -329,22 +332,25 @@ class AnalystReportOutput(BaseModel):
     price_in_score: int | None = None  # 1..100 for SENTIMENT crowding risk
     is_deterministic: bool
 
+
 class ScenarioBranch(BaseModel):
     code: Literal["A", "B", "C", "HEDGE"]
-    name: str                          # e.g., "Breakout", "Pullback", "Breakdown"
-    condition_expr: str                # Machine-evaluable rule, e.g., "XAUUSD >= 2745.00"
+    name: str  # e.g., "Breakout", "Pullback", "Breakdown"
+    condition_expr: str  # Machine-evaluable rule, e.g., "XAUUSD >= 2745.00"
     action: Literal["LONG", "SHORT", "WAIT_CONFIRM", "REDUCE", "FLAT"]
     trigger_price: Decimal
     confirmation_note: str
-    hedge_rule: str | None = None      # e.g., "If DXY > 105.20 -> reduce size 50%"
+    hedge_rule: str | None = None  # e.g., "If DXY > 105.20 -> reduce size 50%"
+
 
 class DailyPlaybookDraft(BaseModel):
     trading_date: date
     symbol: str = "XAUUSD"
     thesis_summary: str
-    scenarios: list[ScenarioBranch]    # Must include A, B, and C
+    scenarios: list[ScenarioBranch]  # Must include A, B, and C
     candidate_invalidation: Decimal
     applied_lesson_ids: list[int]
+
 
 class RedTeamAuditOutput(BaseModel):
     verdict: Literal["APPROVED", "REJECTED"]
@@ -353,11 +359,13 @@ class RedTeamAuditOutput(BaseModel):
     required_hedges: list[str]
     referenced_lesson_ids: list[int]
 
+
 class RiskCalibrationOutput(BaseModel):
-    invalidation_level: Decimal        # Deterministic hard stop / invalidation
-    max_position_size: Decimal         # Deterministic cap in symbol units
+    invalidation_level: Decimal  # Deterministic hard stop / invalidation
+    max_position_size: Decimal  # Deterministic cap in symbol units
     atr_value: Decimal
-    correlation_haircut: Decimal       # 0 < haircut <= 1
+    correlation_haircut: Decimal  # 0 < haircut <= 1
+
 
 class TriggerAlertPayload(BaseModel):
     playbook_id: int
@@ -368,10 +376,12 @@ class TriggerAlertPayload(BaseModel):
     max_position_size: Decimal
     rule_matched: str
 
+
 class LessonCandidate(BaseModel):
     category: Literal["THESIS", "TIMING", "SIZING", "EXECUTION", "MACRO"]
     rule_text: str
     confidence_weight: int = Field(default=1, ge=1, le=5)
+
 
 class ReviewerPostMortemOutput(BaseModel):
     thesis_accuracy_score: int = Field(ge=1, le=5)
