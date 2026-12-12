@@ -39,3 +39,9 @@ logs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Frontend & Stitch
+.stitch/
+frontend/.vite/
+frontend/node_modules/
+frontend/dist/
