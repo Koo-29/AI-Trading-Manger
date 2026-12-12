@@ -2,11 +2,12 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_trading_manager.agents.orchestrator import AgentOrchestrator
-from ai_trading_manager.db.session import get_db_session
+from ai_trading_manager.agents.scheduler import WorkflowScheduler
+from ai_trading_manager.db.session import async_session_factory, get_db_session
 from ai_trading_manager.schemas.agents import (
     DailyReviewRequest,
     DailyReviewResponse,
@@ -22,6 +23,7 @@ from ai_trading_manager.schemas.dashboard import (
     PlaybookTodayResponse,
 )
 from ai_trading_manager.schemas.market import EngineRefreshResponse
+from ai_trading_manager.schemas.scheduler import SchedulerStatusResponse
 from ai_trading_manager.schemas.trigger import (
     TriggerEvaluateRequest,
     TriggerEvaluateResponse,
@@ -119,3 +121,12 @@ async def run_daily_review_agent(
     """Execute next-day Reviewer post-mortem and persist new Lessons Learned rules."""
     orchestrator = AgentOrchestrator(session)
     return await orchestrator.run_daily_review(payload)
+
+
+@router.get("/scheduler/status", response_model=SchedulerStatusResponse)
+async def get_scheduler_status(request: Request) -> SchedulerStatusResponse:
+    """Return 24-hour workflow scheduler heartbeat, next windows, and watcher state."""
+    scheduler: WorkflowScheduler | None = getattr(request.app.state, "scheduler", None)
+    if scheduler is None:
+        scheduler = WorkflowScheduler(session_factory=async_session_factory, enabled=False)
+    return scheduler.get_status()

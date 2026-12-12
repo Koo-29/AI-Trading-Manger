@@ -12,13 +12,16 @@ export function App({ className = '' }: AppProps): JSX.Element {
   const {
     metrics,
     playbook,
+    schedulerStatus,
     selectedNode,
     inspectorOpen,
     dataSource,
     notifyResult,
+    premarketRun,
     selectNode,
     toggleInspector,
     pushPlaybookToTelegram,
+    runPremarketPipeline,
   } = useTradingDashboard();
 
   return (
@@ -28,7 +31,9 @@ export function App({ className = '' }: AppProps): JSX.Element {
         playbook={playbook}
         dataSource={dataSource}
         notifyResult={notifyResult}
+        premarketRun={premarketRun}
         onPushTelegram={pushPlaybookToTelegram}
+        onRunPremarket={runPremarketPipeline}
       />
 
       <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
@@ -37,6 +42,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
           <TopologyCanvas
             metrics={metrics}
             playbook={playbook}
+            schedulerStatus={schedulerStatus}
             selectedNode={selectedNode}
             onSelectNode={selectNode}
           />

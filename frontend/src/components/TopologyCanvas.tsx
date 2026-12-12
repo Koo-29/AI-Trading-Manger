@@ -11,11 +11,17 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { NodeCard } from './NodeCard';
-import type { EngineMetricsResponse, NodeId, PlaybookTodayResponse } from '../types/dashboard';
+import type {
+  EngineMetricsResponse,
+  NodeId,
+  PlaybookTodayResponse,
+  SchedulerStatusResponse,
+} from '../types/dashboard';
 
 export interface TopologyCanvasProps {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
+  readonly schedulerStatus: SchedulerStatusResponse | null;
   readonly selectedNode: NodeId;
   readonly onSelectNode: (nodeId: NodeId) => void;
 }
@@ -172,6 +178,7 @@ function RedTeamFeedbackArc(): JSX.Element {
 export function TopologyCanvas({
   metrics,
   playbook,
+  schedulerStatus,
   selectedNode,
   onSelectNode,
 }: TopologyCanvasProps): JSX.Element {
@@ -378,8 +385,13 @@ export function TopologyCanvas({
           title="Trigger Watcher"
           kind="deterministic"
           icon={<Eye className="w-3.5 h-3.5" />}
-          summary={`Silent · Last Poll ${metrics.lastPollTime}`}
-          metricLabel="0 noise"
+          summary={`Last Poll ${
+            schedulerStatus?.last_poll_display &&
+            schedulerStatus.last_poll_display !== 'Pending'
+              ? schedulerStatus.last_poll_display
+              : metrics.lastPollTime
+          } · Next ${schedulerStatus?.next_run_label ?? '04:43 Review'}`}
+          metricLabel={schedulerStatus?.running ? 'Scheduler ON' : '0 noise'}
           metricTone="long"
           ports={['top']}
           livePulse
