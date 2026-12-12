@@ -17,12 +17,15 @@ class PlaybookStatus(StrEnum):
 
 
 class AgentType(StrEnum):
-    """Analyst node categories contributing to a daily playbook."""
+    """Analyst & reasoning node categories contributing to a daily playbook."""
 
     NEWS = "NEWS"
     MACRO = "MACRO"
     CHART = "CHART"
     SENTIMENT = "SENTIMENT"
+    STRATEGIST = "STRATEGIST"
+    RED_TEAM = "RED_TEAM"
+    REVIEWER = "REVIEWER"
 
 
 class RedTeamVerdict(StrEnum):

@@ -31,8 +31,20 @@ class Settings(BaseSettings):
     # External Integrations (loaded strictly from env, never hardcoded)
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
     llm_api_key: str | None = None
     llm_model: str = "gemini-2.5-pro"
+
+    @property
+    def resolved_gemini_api_key(self) -> str | None:
+        """Resolve Gemini API key from GEMINI_API_KEY or fallback LLM_API_KEY."""
+        return self.gemini_api_key or self.llm_api_key
+
+    @property
+    def resolved_gemini_model(self) -> str:
+        """Resolve Gemini model identifier from GEMINI_MODEL or LLM_MODEL."""
+        return self.gemini_model or self.llm_model
 
 
 @lru_cache

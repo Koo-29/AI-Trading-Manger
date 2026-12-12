@@ -12,6 +12,7 @@ from ai_trading_manager.bot.notifier import (
     format_trigger_alert_message,
 )
 from ai_trading_manager.core.config import Settings, get_settings
+from ai_trading_manager.db.models.enums import AgentType
 from ai_trading_manager.db.models.workflow import (
     AgentAnalysisReport,
     DailyPlaybook,
@@ -30,6 +31,7 @@ from ai_trading_manager.engine.risk_engine import (
     format_decimal_4,
 )
 from ai_trading_manager.engine.trigger_engine import evaluate_trigger_rules
+from ai_trading_manager.schemas.agents import RedTeamReviewDTO
 from ai_trading_manager.schemas.dashboard import (
     AnomalyAlertDTO,
     BotNotifyRequest,
@@ -294,6 +296,21 @@ class DashboardService:
         pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
         lessons = await self._repo.list_active_lessons(playbook.symbol)
         trigger_events = await self._repo.list_trigger_events(playbook.id)
+        reviews = await self._repo.list_red_team_reviews(playbook.id)
+        news_report = await self._repo.get_latest_agent_report(AgentType.NEWS, playbook.symbol)
+        macro_report = await self._repo.get_latest_agent_report(AgentType.MACRO, playbook.symbol)
+        sentiment_report = await self._repo.get_latest_agent_report(
+            AgentType.SENTIMENT, playbook.symbol
+        )
+        strategist_report = await self._repo.get_latest_agent_report(
+            AgentType.STRATEGIST, playbook.symbol
+        )
+        red_team_report = await self._repo.get_latest_agent_report(
+            AgentType.RED_TEAM, playbook.symbol
+        )
+        reviewer_report = await self._repo.get_latest_agent_report(
+            AgentType.REVIEWER, playbook.symbol
+        )
 
         top_lesson = lessons[0].rule_text if lessons else "DXY > 105.20 -> Reduce Long 50%"
         inv_str = format_decimal_4(risk.invalidation_level)
@@ -382,6 +399,84 @@ class DashboardService:
                 "atr_14": format_decimal_4(risk.atr_14),
             }
 
+        news_payload: dict[str, Any] = (
+            news_report.payload
+            if news_report is not None
+            else {
+                "node": "agents/news",
+                "schema": "AnalystReportOutput",
+                "deterministic": False,
+                "bias": "BULLISH",
+                "catalysts": [
+                    "Central Bank Gold Reserve Buying",
+                    "US CPI Print Preview (13:30 UTC)",
+                    "Geopolitical Safe-Haven Bid",
+                ],
+            }
+        )
+        macro_payload: dict[str, Any] = (
+            macro_report.payload
+            if macro_report is not None
+            else {
+                "node": "agents/macro",
+                "schema": "AnalystReportOutput",
+                "deterministic": False,
+                "ust_30y_yield": us30y_yield_str.rstrip("%"),
+                "rate_cut_prob_pct": "68.50",
+                "regime_classification": "MACRO_NARRATIVE_SHIFT",
+            }
+        )
+        sentiment_payload: dict[str, Any] = (
+            sentiment_report.payload
+            if sentiment_report is not None
+            else {
+                "node": "agents/sentiment",
+                "schema": "AnalystReportOutput",
+                "deterministic": False,
+                "cot_net_long_contracts": 248120,
+                "etf_flows_usd": "+420500000.00",
+                "price_in_score": 62,
+                "crowding_risk": "MODERATE",
+            }
+        )
+        strategist_payload: dict[str, Any] = (
+            strategist_report.payload
+            if strategist_report is not None
+            else {
+                "node": "agents/strategist",
+                "schema": "DailyPlaybookDraft",
+                "deterministic": False,
+                "playbook_id": playbook.id,
+                "revision_round": playbook.revision_round,
+                "candidate_invalidation": inv_str,
+                "applied_lesson_ids": [lesson.id for lesson in lessons],
+            }
+        )
+        red_team_payload: dict[str, Any] = (
+            red_team_report.payload
+            if red_team_report is not None
+            else {
+                "node": "agents/red_team",
+                "schema": "RedTeamAuditOutput",
+                "deterministic": False,
+                "revision_round": playbook.revision_round,
+                "verdict": "APPROVED",
+                "required_hedges": ["If DXY > 105.2000 -> Cut exposure 50%"],
+            }
+        )
+        reviewer_payload: dict[str, Any] = (
+            reviewer_report.payload
+            if reviewer_report is not None
+            else {
+                "node": "agents/reviewer",
+                "schema": "ReviewerPostMortemOutput",
+                "deterministic": False,
+                "thesis_accuracy_score": 4,
+                "active_lessons_count": len(lessons),
+                "top_lesson": top_lesson,
+            }
+        )
+
         node_payloads: dict[str, dict[str, Any]] = {
             "engine/risk": {
                 "node": "engine/risk",
@@ -397,52 +492,12 @@ class DashboardService:
                 "max_position_size": max_size_str,
             },
             "engine/correlations": correlations_payload,
-            "agents/news": {
-                "node": "agents/news",
-                "schema": "AnalystReportOutput",
-                "deterministic": False,
-                "bias": "BULLISH",
-                "catalysts": [
-                    "Central Bank Gold Reserve Buying",
-                    "US CPI Print Preview (13:30 UTC)",
-                    "Geopolitical Safe-Haven Bid",
-                ],
-            },
-            "agents/macro": {
-                "node": "agents/macro",
-                "schema": "AnalystReportOutput",
-                "deterministic": False,
-                "ust_30y_yield": us30y_yield_str.rstrip("%"),
-                "rate_cut_prob_pct": "68.50",
-                "regime_classification": "MACRO_NARRATIVE_SHIFT",
-            },
+            "agents/news": news_payload,
+            "agents/macro": macro_payload,
             "engine/indicators": indicators_payload,
-            "agents/sentiment": {
-                "node": "agents/sentiment",
-                "schema": "AnalystReportOutput",
-                "deterministic": False,
-                "cot_net_long_contracts": 248120,
-                "etf_flows_usd": "+420500000.00",
-                "price_in_score": 62,
-                "crowding_risk": "MODERATE",
-            },
-            "agents/strategist": {
-                "node": "agents/strategist",
-                "schema": "DailyPlaybookDraft",
-                "deterministic": False,
-                "playbook_id": playbook.id,
-                "revision_round": playbook.revision_round,
-                "candidate_invalidation": inv_str,
-                "applied_lesson_ids": [lesson.id for lesson in lessons],
-            },
-            "agents/red_team": {
-                "node": "agents/red_team",
-                "schema": "RedTeamAuditOutput",
-                "deterministic": False,
-                "revision_round": playbook.revision_round,
-                "verdict": "APPROVED",
-                "required_hedges": ["If DXY > 105.2000 -> Cut exposure 50%"],
-            },
+            "agents/sentiment": sentiment_payload,
+            "agents/strategist": strategist_payload,
+            "agents/red_team": red_team_payload,
             "engine/trigger": {
                 "node": "engine/trigger",
                 "schema": "TriggerWatcherState",
@@ -453,15 +508,37 @@ class DashboardService:
                 "triggered_events_count": len(trigger_events),
                 "noise_alerts_emitted": 0,
             },
-            "agents/reviewer": {
-                "node": "agents/reviewer",
-                "schema": "ReviewerPostMortemOutput",
-                "deterministic": False,
-                "thesis_accuracy_score": 4,
-                "active_lessons_count": len(lessons),
-                "top_lesson": top_lesson,
-            },
+            "agents/reviewer": reviewer_payload,
         }
+
+        news_catalysts = [str(item) for item in news_payload.get("catalysts", [])]
+        macro_yield = str(macro_payload.get("ust_30y_yield", us30y_yield_str))
+        if not macro_yield.endswith("%"):
+            macro_yield = f"{macro_yield}%"
+        macro_cut_prob = str(macro_payload.get("rate_cut_prob_pct", "68.50%"))
+        if not macro_cut_prob.endswith("%"):
+            macro_cut_prob = f"{macro_cut_prob}%"
+        macro_regime = str(macro_payload.get("regime_tag", "Macro Narrative Shift"))
+
+        cot_net_long = str(sentiment_payload.get("cot_net_long", "248,120 Contracts"))
+        etf_flows_usd = str(sentiment_payload.get("etf_flows_usd", "+$420.50M"))
+        price_in_score = int(sentiment_payload.get("price_in_score", 62))
+        price_in_label = str(
+            sentiment_payload.get("price_in_label", f"{price_in_score} / 100 · Moderate")
+        )
+
+        verdict_raw = str(red_team_payload.get("verdict", "APPROVED"))
+        verdict: Literal["APPROVED", "REJECTED"] = (
+            "REJECTED" if verdict_raw == "REJECTED" else "APPROVED"
+        )
+        if len(reviews) >= 2 and verdict == "APPROVED":
+            loop_label = f"REJECTED · Round 1 -> Rewrite & Approved Round {len(reviews)}"
+        elif verdict == "REJECTED":
+            loop_label = f"REJECTED · Round {playbook.revision_round}"
+        else:
+            loop_label = "REJECTED · Round 1 -> Rewrite & Append DXY Hedge"
+
+        reviewer_score = int(reviewer_payload.get("thesis_accuracy_score", 4))
 
         return PlaybookTodayResponse(
             playbook_id=playbook.id,
@@ -470,32 +547,46 @@ class DashboardService:
             status=playbook.status.value,
             stage_timestamp_label=f"07:55 AM · RISK APPROVED · {playbook.status.value}",
             revision_round=playbook.revision_round,
-            red_team_verdict="APPROVED",
-            news_catalysts=[
-                "Central Bank Gold Reserve Buying",
-                "US CPI Print Preview (13:30 UTC)",
-                "Geopolitical Safe-Haven Bid",
-            ],
+            red_team_verdict=verdict,
+            news_catalysts=news_catalysts,
             macro_metrics=MacroMetricsDTO(
-                ust30y_yield=us30y_yield_str,
-                rate_cut_prob_pct="68.50%",
-                regime_tag="Macro Narrative Shift",
+                ust30y_yield=macro_yield,
+                rate_cut_prob_pct=macro_cut_prob,
+                regime_tag=macro_regime,
             ),
             sentiment_metrics=SentimentMetricsDTO(
-                cot_net_long="248,120 Contracts",
-                etf_flows_usd="+$420.50M",
-                price_in_score=62,
-                price_in_label="62 / 100 · Moderate",
+                cot_net_long=cot_net_long,
+                etf_flows_usd=etf_flows_usd,
+                price_in_score=price_in_score,
+                price_in_label=price_in_label,
             ),
             strategist_summary=playbook.thesis_summary,
-            red_team_loop_label="REJECTED · Round 1 -> Rewrite & Append DXY Hedge",
+            red_team_loop_label=loop_label,
             reviewer_summary=ReviewerSummaryDTO(
-                thesis_accuracy_score="4/5",
+                thesis_accuracy_score=f"{reviewer_score}/5",
                 new_lesson_chip=top_lesson,
             ),
             scenarios=scenarios,
             node_payloads=node_payloads,
         )
+
+    async def list_red_team_reviews(self, playbook_id: int) -> list[RedTeamReviewDTO]:
+        """Return persisted RedTeamReview audit rounds for a DailyPlaybook."""
+        reviews = await self._repo.list_red_team_reviews(playbook_id)
+        return [
+            RedTeamReviewDTO(
+                id=item.id,
+                playbook_id=item.playbook_id,
+                revision_round=item.revision_round,
+                verdict=item.verdict.value,
+                bear_case_summary=item.bear_case_summary,
+                flaws_found=item.flaws_found,
+                required_hedges=item.required_hedges,
+                referenced_lesson_ids=item.referenced_lesson_ids,
+                created_at=item.created_at,
+            )
+            for item in reviews
+        ]
 
     async def list_lessons(self, symbol: str = "XAUUSD") -> list[LessonRuleResponse]:
         """Return active Lessons Learned rules from database."""
