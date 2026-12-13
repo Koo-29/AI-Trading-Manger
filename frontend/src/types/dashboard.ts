@@ -195,7 +195,7 @@ export interface PremarketRunState {
   readonly message: string;
 }
 
-export type WorkspaceMode = 'command' | 'execution' | 'analytics';
+export type WorkspaceMode = 'command' | 'analytics';
 
 export interface LessonRule {
   readonly id: number;
