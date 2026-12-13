@@ -1,92 +1,94 @@
 # Software Requirements Specification (SRS) — AI Trading Manager
 
-**Version**: 0.2.0 (Phase 1 MVP + 24h Closed-Loop Multi-Agent Gold Workflow Specification)  
-**Status**: Active Baseline  
+**Version**: 1.0.0 (Shipped `v1.0` Production Baseline — Commit `60aa1dd`)  
+**Status**: Synchronized with Shipped Codebase  
 
-## 1. Purpose & Scope
+## 1. Purpose, Scope & Shipped Architecture
 
-**AI Trading Manager** is a backend system that helps traders systematically record trades, track open and closed positions, enforce risk discipline, maintain a structured trading journal, and run a **24-hour closed-loop multi-agent automated gold (`XAUUSD`) analysis, risk-gating, silent execution monitoring, and self-evolving post-mortem workflow** delivered via Telegram Bot.
+**AI Trading Manager** is an institutional-grade **24-hour closed-loop multi-agent gold (`XAU/USD`) analysis, deterministic risk-gating, silent trigger monitoring, automated win-rate grading, and Telegram mobile execution workstation**.
 
-### Phase Roadmap
-- **Phase 1 (Current MVP)**: Core Database Schema, Trade Journal & Position Models, Repository/Service Layer, and FastAPI CRUD/Analytics API.
-- **Phase 2**: Telegram Bot Integration + Deterministic Market Pulse & Chart Engine (`XAUUSD` cross-asset correlations, multi-timeframe MACD & EMA 52) + News/Macro/Sentiment Analysts, Strategist Playbook Synthesis, Deterministic Risk Sizing, and 08:00 Morning Briefing dispatch.
-- **Phase 3**: Adversarial Red Team Rejection Loop (`Strategist <-> Red Team`), 24/7 Zero-LLM Deterministic Trigger Engine (silent monitoring + instant trade recommendations), and Next-Day Post-Mortem Reviewer Agent with Cross-Day Lessons Learned knowledge base.
+The shipped `v1.0` architecture unifies:
+- **Backend API & Scheduler**: Python `>=3.11`, **FastAPI**, **SQLAlchemy 2.0 Async** (`aiosqlite` for local/CI SQLite and `asyncpg`-ready for PostgreSQL), **Alembic** migrations (`0001`–`0003`), **Pydantic v2** strict contracts, and pure `decimal.Decimal` (`Numeric(18, 8)`) calculations.
+- **Market Data & Calendar**: **Twelve Data REST API** primary spot `XAU/USD` adapter with automatic **Yahoo Finance v8** (`GC=F` & cross-asset batch) and deterministic offline fallback, plus **Forex Factory** weekly USD economic calendar XML ingestion (`6h` TTL cache).
+- **Generative Intelligence**: Two-step **Gemini REST** pipeline (`google_search` grounding digest → Pydantic `responseSchema` structured JSON) with automatic offline mock fallback when `GEMINI_API_KEY` is unset.
+- **Desktop Monitor + Mobile MT5 Workflow**: **Vite + React + Tailwind CSS** dual-view desktop workstation (`Command` and `Analytics & Review`) paired with **Telegram Bot HTML `<code>` Tap-to-Copy** alerts formatted to match mobile MT5 order entry (`Volume` → `Price` → `Stop Loss` → `TP1` → `TP2`). Manual order placement occurs strictly on mobile MT5 (no desktop broker order-entry page).
 
-## 2. Core Domain Entities
+---
 
-### Phase 1 — Core Trading & Journal Entities
-1. **TradingAccount (`trading_accounts`)**: Represents a broker/exchange or paper trading account (name, broker, currency, initial balance, current balance, active status).
-2. **Position (`positions`)**: Represents a directional market exposure (`LONG` / `SHORT`) on a symbol (e.g., `BTCUSDT`, `XAUUSD`, `AAPL`) with status (`OPEN`, `CLOSED`), entry price, stop-loss, take-profit, quantity, realized PnL, and timestamps.
-3. **TradeExecution (`trade_executions`)**: Individual fill/order records linked to a position (`ENTRY`, `SCALE_IN`, `PARTIAL_EXIT`, `EXIT`), including execution price, quantity, fee, and executed timestamp.
-4. **JournalEntry (`journal_entries`)**: Structured trading journal linked optionally to a position, capturing setup/strategy tag, market regime, pre-trade thesis, post-trade review, emotional state, adherence score (1–5), and mistake tags.
+## 2. Core Domain Entities (Shipped SQLite / PostgreSQL Schema)
 
-### Phase 2–3 — 24-Hour Multi-Agent Gold Workflow Entities
-5. **MarketPulseSnapshot (`market_pulse_snapshots`)**: Post-US-close cross-asset market snapshot covering Gold (`XAUUSD`), US Dollar Index (`DXY`), US equities (e.g., `SPX` / `NDX`), `BTCUSD`, and Crude Oil (`USOIL`), storing rolling cross-asset correlations (`XAU×DXY`, `XAU×BTC`, `XAU×Equities`), anomaly resonance/divergence flags, and downstream wake-up status.
-6. **AgentAnalysisReport (`agent_analysis_reports`)**: Structured JSON report produced by an analyst node (`NEWS`, `MACRO`, `CHART`, `SENTIMENT`) for a given trading date and symbol, including metadata, confidence/regime classification, and typed payload.
-7. **DailyPlaybook (`daily_playbooks`)**: The daily gold trading playbook (*"Today's Playbook · Gold"*) tracking lifecycle state (`DRAFT` → `RED_TEAM_REVIEW` → `REJECTED` → `RISK_APPROVED` → `WATCHING` → `TRIGGERED` → `REVIEWED`), Scenarios A/B/C If-Then branches, hedging amendments, hard invalidation level, max recommended position size, and revision count.
-8. **RedTeamReview (`red_team_reviews`)**: Adversarial audit record capturing the bear-case counter-narrative, referenced historical thesis/post-mortems, detected logical flaws, required hedging amendments, revision round, and verdict (`APPROVED` / `REJECTED`).
-9. **TriggerEvent (`trigger_events`)**: Deterministic 24/7 rule-engine alert emitted when live price action hits Scenario A, B, C, or a hard risk invalidation condition, recording matched scenario, direction, trigger price, invalidation level, max position size, and Telegram delivery status.
-10. **LessonLearnedRule (`lesson_learned_rules`)**: Persistent, versioned trading rule distilled by the next-day Reviewer Agent from post-mortem audits (thesis accuracy, entry timing, sizing exposure, execution deviation), automatically injected into subsequent Strategist and Red Team contexts.
+All tables use `Numeric(18, 8)` for monetary prices, ATR, levels, sizes, and R-multiples, and UTC `DateTime(timezone=True)` timestamps.
 
-## 3. Functional Requirements
+1. **`daily_playbooks` (`DailyPlaybook`)**: Daily *"Today's Playbook · Gold"* (`trading_date`, `symbol` unique key) storing lifecycle `status` (`DRAFT` → `RED_TEAM_REVIEW` → `REJECTED` → `RISK_APPROVED` → `WATCHING` → `TRIGGERED` → `REVIEWED` \| `FAILED`), `revision_round`, `thesis_summary`, `scenarios_json` (`A`, `B`, `C`, `HEDGE`), deterministic price/risk anchors (`spot_price`, `breakout_price`, `target_price`, `invalidation_level`, `max_position_size`, `atr_value`), `briefing_sent_at`, and automated `04:43 MYT` outcome grading (`outcome`, `realized_r`, `graded_at`).
+2. **`market_pulse_snapshots` (`MarketPulseSnapshot`)**: Cross-asset quote snapshot (`XAUUSD`, `DXY`, `SPX`, `BTCUSD`, `USOIL`), rolling `Decimal` correlations (`corr_xau_dxy`, `corr_xau_btc`, `corr_xau_equities`), `anomaly_detected`, and `anomaly_tags` (e.g., `GOLD_DXY_CO_RALLY`).
+3. **`agent_analysis_reports` (`AgentAnalysisReport`)**: Structured JSON payloads per `(trading_date, symbol, agent_type)` covering `CHART` (`is_deterministic=True`, including the 18-timeframe matrix & 4 resonance tiers), `NEWS`, `MACRO`, `SENTIMENT`, `STRATEGIST`, `RED_TEAM`, and `REVIEWER`.
+4. **`red_team_reviews` (`RedTeamReview`)**: Per-round adversarial audit records linked to `daily_playbooks.id` (`revision_round`, `verdict`, `bear_case_summary`, `flaws_found`, `required_hedges`, `referenced_lesson_ids`).
+5. **`trigger_events` (`TriggerEvent`)**: Real-time 24/7 Trigger Engine match log linked to `daily_playbooks.id` (`scenario_code`, `direction`, `trigger_price`, `invalidation_level`, `max_position_size`, `rule_matched`, `notified_at`, `triggered_at`).
+6. **`lesson_learned_rules` (`LessonLearnedRule`)**: Versioned dynamic rules emitted by the `04:43 MYT` Reviewer (`category`, `rule_text`, `confidence_weight`, `is_active`) and injected into subsequent Strategist and Red Team prompts.
 
-### Phase 1 — Core Account, Position & Journal API
-- **FR-1.1 Account Management**: Create, list, retrieve, and update trading accounts; prevent duplicate account names.
-- **FR-1.2 Position Lifecycle**: Open a position with symbol, side (`LONG`/`SHORT`), quantity, entry price, optional stop-loss/take-profit; update SL/TP; close a position and compute realized PnL automatically.
-- **FR-1.3 Execution Logging**: Record individual trade fills against a position and recalculate average entry price, remaining quantity, total fees, and realized PnL.
-- **FR-1.4 Trading Journal**: Create, update, filter (by symbol, strategy tag, date range, position), and delete journal entries.
-- **FR-1.5 Portfolio & Journal Summary**: Compute basic metrics per account: open position count, closed trade count, win rate, total realized PnL, and total fees.
-- **FR-1.6 Health & Configuration**: Expose `/health` endpoint verifying API and database connectivity.
+*(Optional Phase 2+ broker sync entities — `trading_accounts`, `positions`, `trade_executions`, and `journal_entries` — remain out of `v1.0` production scope while manual execution stays on mobile MT5.)*
 
-### Phase 2–3 — 24-Hour Closed-Loop Multi-Agent Gold Workflow
-All scheduled windows below are expressed in the configured trading-session reference clock (default `Asia/Shanghai`, UTC+8, aligned to post-US-close pre-market preparation) while all persisted timestamps remain UTC.
+---
 
-- **FR-2.1 Market Pulse Agent — Pre-Market Cross-Asset Scan (~05:00–05:25)**:
-  - Periodically scan Gold (`XAUUSD`), US Dollar Index (`DXY`), US equities, `BTCUSD`, and Crude Oil after the US session close.
-  - Deterministically compute cross-asset correlations (`XAU×DXY`, `XAU×BTC`, `XAU×Equities`) and detect abnormal resonance or divergence (e.g., Gold and DXY rallying simultaneously).
-  - Emit anomaly alerts and wake downstream analysis nodes when scan completes.
-- **FR-2.2 Dual-Track Parallel Attribution — News & Macro Analysts (~05:33–05:48)**:
-  - **News Agent**: Fetch market headlines, economic calendar events, and central bank announcements; distill core catalysts into structured JSON.
-  - **Macro Agent**: Analyze 30-year US Treasury yields, interest-rate futures implied hike/cut probabilities, and DXY trend structure to classify whether price action is a short-term safe-haven impulse or a macro narrative regime shift.
-  - Both agents execute concurrently without blocking each other.
-- **FR-2.3 Chart Agent — Multi-Timeframe Technicals & Key Levels (~06:23)**:
-  - Deterministically compute multi-timeframe technical indicators; in addition to standard trend/momentum/ATR metrics, **must support multi-timeframe MACD zero-line golden/death crosses and divergences** as well as the **EMA 52 key support/resistance framework**.
-  - Output structured key support/resistance levels, trendline geometry, and invalidation candidates.
-- **FR-2.4 Sentiment Agent — Crowding & Price-in Assessment (~06:34)**:
-  - Aggregate social/news discussion intensity, COT positioning reports, Gold ETF fund flows, and candlestick pattern sentiment.
-  - Evaluate whether the current move is overly crowded or already *priced in*, outputting a structured crowding score and risk bias.
-- **FR-2.5 Strategist Agent — Daily Playbook Synthesis (~06:53–07:00)**:
-  - Aggregate all upstream reports (`MarketPulse`, `News`, `Macro`, `Chart`, `Sentiment`) together with active `LessonLearnedRule` entries from prior post-mortems.
-  - Generate *"Today's Playbook · Gold"* (`DailyPlaybook` in `DRAFT` state) containing explicit If-Then conditional branches:
-    - **Scenario A (Breakout)**: Hold firmly above key resistance → trend-following Long.
-    - **Scenario B (Pullback)**: Retest key support without breaking → await confirmation signal.
-    - **Scenario C (Breakdown / Invalidation)**: Break below invalidation level → stand aside / no trade.
-- **FR-2.6 Red Team Agent — Adversarial Audit & Rejection Loop (~07:24–07:42)**:
-  - Force an adversarial/bearish persona to stress-test the `DRAFT` playbook using counter-narratives (**Bear Case**) and the historical post-mortem archive (**Past Thesis**).
-  - Identify blind spots and missing contingency rules (e.g., lack of a hedging branch if DXY reverses sharply upward).
-  - **Feedback Loop**: When logical flaws are detected, transition the playbook to `REJECTED` and route it back to the Strategist to rewrite and append hedging conditions (e.g., *"DXY turns strong → reduce position size"*), repeating until `APPROVED` (subject to a bounded maximum revision count).
-- **FR-2.7 Risk Agent & Morning Briefing Dispatch (~07:53–08:00)**:
-  - Deterministically combine account risk budget, ATR volatility, and cross-asset correlation to compute the hard **Invalidation Level** and **Max Recommended Position Size**.
-  - Transition the playbook to `RISK_APPROVED` and then `WATCHING`, and deliver the structured *AI Morning Briefing* via Telegram Bot at 08:00.
-- **FR-2.8 Trigger Agent — 24/7 Deterministic Silent Watcher**:
-  - Continuously monitor real-time market data using a **deterministic, zero-LLM rule engine** against the active `WATCHING` playbook's Scenarios A/B/C and risk conditions.
-  - Remain strictly silent while no trigger condition is met.
-  - Immediately upon a condition match (e.g., during the US session), transition the playbook to `TRIGGERED`, persist a `TriggerEvent`, and push a structured *Trade Recommendation* via Telegram containing direction, invalidation level, and max position size cap.
-- **FR-2.9 Reviewer Agent — Next-Day Post-Mortem & Self-Evolution (~04:43–04:52)**:
-  - Execute prior to the next morning's Market Pulse scan to review the previous day's playbook against actual market price action and logged executions.
-  - Audit thesis accuracy, entry timing, sizing exposure, and execution deviation; transition the playbook to `REVIEWED`.
-  - Distill actionable **Lessons Learned** (`LessonLearnedRule`) into persistent storage and inject active rules into next-day Strategist and Red Team prompts to form a cross-day learning loop.
-- **FR-2.10 Workflow Scheduling, Idempotency & State Audit**:
-  - Orchestrate all timed windows via an async scheduler with idempotency per `(trading_date, symbol)` so duplicate runs do not create conflicting playbooks or duplicate Telegram broadcasts.
-  - Persist every playbook state transition with timestamps and actor metadata for full auditability.
+## 3. Functional Requirements (`v1.0`)
+
+### FR-1 Dual-View Workstation UI & Live Bias Indicators (`frontend/`)
+- **FR-1.1 Two-Tab Navigation & Single-Row Header**:
+  - Top bar (`HeaderBar`) stays on a single horizontal row without wrapping, offering exactly two workspace modes: **`Command`** (default) and **`Analytics & Review`**, with identical center switcher alignment across mode transitions.
+  - Displays live `XAU/USD` spot price, playbook status pill, directional **Market Bias** badge (`▲ BULLISH BIAS` emerald, `▼ BEARISH BIAS` rose, or `◆ NEUTRAL` amber derived from 18-TF resonance, 4H EMA 52 relation, and News/Macro bias), locked `Risk` / `Max Lots` / `ATR` strip, `Run Premarket`, `Push Telegram`, and live API/TG status badge.
+- **FR-1.2 Collapsible & Resizable Horizontal Pipeline (`Command` View)**:
+  - Top canvas defaults to expanded 6-node left-to-right topology (`Market Pulse` → `Chart Engine` → stacked `News` / `Macro` / `Sentiment` → `Strategist` ⇄ `Red Team` loop → downstream `Risk Lock` & `24/7 Watcher`) with a single `Hide Pipeline` / `Show Pipeline` toggle inside the pipeline/ribbon and a draggable vertical resize rail (`140px`–`360px`, persisted in `localStorage`).
+  - When collapsed into [`CompactStatusBar`](frontend/src/components/CompactStatusBar.tsx), displays color-coded directional summaries (`18-TF: BEAR (18/18)` / `BULL`, `News: BEAR` / `BULL`) rather than generic checkmarks.
+  - Clicking any node opens a **right-side slide-over Node Inspector Drawer** (`480px`, `max-width: 92vw`, `Escape` + `X` close, `[Matrix Table]` default tab + `[Raw JSON]` tab) without covering `Today's Playbook`.
+- **FR-1.3 Dual-Column `Today's Playbook · Gold`**:
+  - Displays header bias regime subtitle (`Bias: Bearish (4H Below EMA52)` / `Bias: Bullish (4H Above EMA52)`), high-contrast `Stop Loss` & `Max Size (Lots + oz)` anchor cards, proportional 4-tier staggered `Visual Price Ladder` (`SL`, `PB`, `Spot`, `BO`, `TP1`, `TP2` without label collisions), `USD Calendar Guardrail` event table with `50% Size Cap` status, and `[A]`/`[B]`/`[C]`/`[+]` cards with `Copy MT5` snippets + toast feedback.
+- **FR-1.4 `Analytics & Review` Workstation View**:
+  - Renders the top **Manager Performance Strip** (4 dark KPI cards including a semi-circular `Signal Win Rate (%)` arc gauge, `Cumulative Net R`, `Avg Realized R:R`, `Guardrail Saves`) and hoverable SVG `Cumulative Net R Curve` with a `[Live DB | Sample Preview]` toggle.
+  - Renders the full-screen **18-Timeframe Resonance Heatmap** (`15m`–`1w` grouped by 4 tiers) above **Daily Reviewer Lessons**, **Red Team Audit Trail**, and **24/7 Trigger Audit Feed** with `Show More (+N)` / `Show Less` pagination (default 5 items).
+
+### FR-2 18-Timeframe Deterministic Market & Indicator Engine (`engine/`, Zero LLM)
+- **FR-2.1 3-Base-Feed Ingestion**: Fetch spot `XAU/USD` `15min` (450 bars), `1h` (720 bars), and `1day` (500 bars) from Twelve Data when `TWELVEDATA_API_KEY` is configured, gracefully falling back to Yahoo Finance v8 (`GC=F`) and then deterministic baseline snapshots on HTTP errors/429/timeouts.
+- **FR-2.2 Lossless Deterministic Resampling**: Aggregate consecutive OHLCV bars in pure `Decimal` across all **18 canonical timeframes**:
+  - From `15m`: `15m`, `30m`, `45m`, `90m`
+  - From `1h`: `1hr`, `2hr`, `3hr`, `4hr`, `6hr`, `8hr`, `12hr`
+  - From `1day`: `1d`, `2d`, `3d`, `4d`, `5d`, `8d`, and Monday–Friday `1w`
+- **FR-2.3 Indicators & 4 Resonance Tiers**: Compute pure `Decimal` `EMA 52`, `MACD (12, 26, 9)` (histogram, zero-line golden/death cross, swing bullish/bearish divergence), and Wilder `ATR (14)` across all 18 timeframes, summarizing into 4 tiers (`Macro Bias`, `Intraday Swing`, `Transition`, `Execution Trigger`).
+- **FR-2.4 Cross-Asset Pulse & Lightweight Poll**: Compute rolling correlations (`XAU×DXY`, `XAU×BTC`, `XAU×Equities`) and `GOLD_DXY_CO_RALLY` anomalies. Periodic 24/7 watcher polls use 1-credit `/price?symbol=XAU/USD` (+ DXY) to stay well within free-tier quotas.
+
+### FR-3 Deterministic Risk Engine, MT5 Sizing & Forex Factory Guardrails
+- **FR-3.1 Authoritative Risk & MT5 Lots**: Lock `invalidation_level` with `ATR(14) * default_atr_multiplier` floor and compute `max_position_size` in troy ounces plus standard MT5 lots (`1.00 Lot = 100 oz`, `ROUND_DOWN` to `0.01`, minimum `0.01` when positive).
+- **FR-3.2 Forex Factory USD Calendar Adapter**: Fetch `ff_calendar_thisweek.xml` (`6h` TTL cache, converted to `Asia/Kuala_Lumpur` UTC+8) to enforce:
+  - **`50%` Size Haircut**: Automatically set `event_risk_haircut = 0.50` when one or more `USD High`-impact releases fall on the active trading session date.
+  - **`T - 30m` Pre-Event Alert**: Emit `PRE_EVENT_HEDGE` advisory alert within `(0, 30]` minutes before a `USD High` release.
+  - **`[T - 15m, T + 15m]` Whipsaw Lockout**: Suppress new entry triggers (`Scenario A` / `Scenario B`) inside the lockout window while always allowing `Scenario C` Hard Stop Loss alerts to fire.
+
+### FR-4 Two-Step Gemini Grounding & Multi-Agent Loop
+- **FR-4.1 Scheduled Timeline (`WORKFLOW_TIMEZONE=Asia/Kuala_Lumpur`)**:
+  - `04:43`: Post-mortem Reviewer grades prior playbook (`WIN`/`LOSS`/`OPEN`/`EXPIRED`/`NO_TRADE`) and updates `lesson_learned_rules`.
+  - `05:00`: Full pre-market run (Engine → News/Macro/Sentiment → Strategist ⇄ Red Team loop capped at `MAX_RED_TEAM_ROUNDS=3` → Risk Lock → `WATCHING`).
+  - `08:00`: Morning Playbook briefing broadcast via Telegram (idempotent via `briefing_sent_at`).
+  - `24/7` (`60s` interval): Silent deterministic Trigger Watcher poll.
+- **FR-4.2 Two-Step Gemini Search Grounding**: Step 1 executes `generate_grounded_news_digest()` using Gemini `google_search` grounding (plain text, no `responseSchema`), injecting the live catalyst digest + Forex Factory calendar into Step 2 `generate_structured()` JSON schema calls across analyst nodes, seamlessly falling back to deterministic offline output if unconfigured or unreachable.
+
+### FR-5 Telegram HTML Tap-to-Copy Mobile Execution
+- Format all morning briefings and real-time trigger alerts in **Telegram `HTML` parse mode** (`html.escape` on dynamic strings) with every numeric execution parameter wrapped in standalone `<code>NUMBER</code>` tags ordered to match iOS/Android MT5 order entry: `Volume` → `Price` → `Stop Loss` → `TP1` → `TP2`.
+
+### FR-6 Anti-Spam 24/7 Trigger Watcher
+- Enforce **per-playbook single-fire deduplication** so once a `scenario_code` (`A`, `B`, `C`, `HEDGE`, `PRE_EVENT_HEDGE`) triggers and notifies for a `playbook_id`, it cannot re-fire on subsequent polls for that playbook.
+- Respect `TRIGGER_COOLDOWN_SECONDS=900` and **weekend closure silence** (`Saturday 05:00 MYT` through `Monday 05:59 MYT`), returning `silent=True` with zero DB writes or Telegram broadcasts during spot market closure.
+
+### FR-7 Automated `04:43 MYT` Win-Rate Grading & Performance Analytics
+- Deterministically grade triggered setups (`Scenario A` / `B`) against chronological intraday OHLCV bars (conservative same-bar tie-breaker checking `SL` before `TP1`) or daily OHLC fallback as `WIN` (`tp1_r` or `tp2_r`), `LOSS` (`-1.00R`), `EXPIRED` (mark-to-market `R` at cutoff), or `OPEN`.
+- Grade un-triggered sessions as `NO_TRADE` (`realized_r = None`), excluding them from the win-rate denominator.
+- Expose `GET /api/v1/analytics/performance` with automatic historical backfill (`winRate`, `totalTriggered`, `wins`, `losses`, `openOrExpired`, `noTradeCount`, `netR`, `avgWinR`, `guardrailSaves`, and `equityCurve`).
+
+---
 
 ## 4. Non-Functional Requirements
 
-- **NFR-1 Financial Precision**: All monetary values, prices, quantities, fees, technical price levels, ATR values, and position sizes must use `Decimal` (`Numeric(18, 8)`) — never binary floating-point (`float`).
-- **NFR-2 Timezone Consistency**: All timestamps must be stored and returned in UTC ISO-8601 format; scheduled market windows convert explicitly from the configured session timezone to UTC.
-- **NFR-3 Database Portability**: Must run seamlessly on SQLite (`aiosqlite`) for local dev/CI and PostgreSQL (`asyncpg`) for production via SQLAlchemy 2.0 + Alembic.
-- **NFR-4 Security**: Zero hardcoded secrets; environment-driven configuration via `.env` (gitignored) for database URLs, Telegram tokens, market data keys, and LLM provider keys.
-- **NFR-5 Testability**: Every vertical slice must ship with automated `pytest` unit/integration tests running against an isolated in-memory SQLite database, with deterministic mocks/fakes for external market data, Telegram, and LLM providers.
-- **NFR-6 Deterministic vs. Generative Separation**: Strictly isolate **deterministic computation & rule engines** (technical indicators, MACD/EMA 52, rolling correlations, ATR position sizing, 24/7 price trigger matching — zero LLM cost, 100% reproducible) from **generative AI reasoning** (news/macro/sentiment attribution, playbook synthesis, red-team critique, post-mortem reflection — strict Pydantic v2 structured JSON output).
-- **NFR-7 Silent-by-Default Noise Suppression**: The 24/7 Trigger Agent must produce zero notifications when no playbook or risk condition is met and enforce per-scenario deduplication/cooldown windows to prevent alert fatigue.
-- **NFR-8 Hard Risk Guardrails & Bounded Loops**: Deterministic Risk Agent outputs (hard invalidation level, max position size, max account risk %) are authoritative and cannot be relaxed or overridden by LLM agents. The `Strategist <-> Red Team` rejection loop must enforce a hard retry cap (`MAX_RED_TEAM_ROUNDS`, default `3`) with graceful fallback/alerting so the 08:00 briefing deadline is never blocked indefinitely.
+- **NFR-1 Financial Precision**: All prices, levels, ATR, ounces, lots, correlations, and R-multiples must use `decimal.Decimal` (`Numeric(18, 8)`) — never binary `float` inside business logic.
+- **NFR-2 Timezone Consistency**: Persist all timestamps in UTC ISO-8601; convert scheduled windows and Forex Factory release times explicitly into `Asia/Kuala_Lumpur` (UTC+8, with Windows tzdata fallback).
+- **NFR-3 Database Portability**: Run identically on SQLite (`aiosqlite`) via Alembic `0001`–`0003` (+ safe startup `PRAGMA table_info` column check) and PostgreSQL (`asyncpg`).
+- **NFR-4 Security & Env Config**: Load all keys (`GEMINI_API_KEY`, `TWELVEDATA_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) strictly via `core/config.py`; never commit `.env` or secrets.
+- **NFR-5 Deterministic vs. Generative Separation**: `engine/` and `risk_engine.py` remain 100% zero-LLM, reproducible, and authoritative over generative agent outputs.
+- **NFR-6 Testability**: Automated CI gate runs `ruff check .`, `ruff format --check .`, `mypy src` (`strict`), offline `pytest` (isolated in-memory SQLite + mocked HTTP transports), and `frontend` `tsc && vite build`.
