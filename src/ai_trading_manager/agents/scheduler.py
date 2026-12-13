@@ -24,6 +24,7 @@ from ai_trading_manager.schemas.dashboard import BotNotifyRequest
 from ai_trading_manager.schemas.scheduler import SchedulerStatusResponse
 from ai_trading_manager.schemas.trigger import TriggerEvaluateRequest, TriggerEvaluateResponse
 from ai_trading_manager.services.dashboard_service import DashboardService
+from ai_trading_manager.services.economic_calendar import EconomicCalendarClient
 from ai_trading_manager.services.market_feed import MarketFeedClient
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class WorkflowScheduler:
         notifier: TelegramNotifier | None = None,
         market_feed: MarketFeedClient | None = None,
         llm_client: GeminiStructuredClient | None = None,
+        calendar_client: EconomicCalendarClient | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings or get_settings()
@@ -82,6 +84,7 @@ class WorkflowScheduler:
         self._notifier = notifier
         self._market_feed = market_feed
         self._llm_client = llm_client
+        self._calendar = calendar_client or EconomicCalendarClient(settings=self._settings)
         self._tz = _resolve_timezone(self._settings.workflow_timezone)
 
         self._stop_event = asyncio.Event()
@@ -164,6 +167,7 @@ class WorkflowScheduler:
                 settings=self._settings,
                 llm_client=self._llm_client,
                 notifier=self._notifier,
+                calendar_client=self._calendar,
             )
             await orchestrator.run_daily_review(
                 DailyReviewRequest(
@@ -188,6 +192,7 @@ class WorkflowScheduler:
                 settings=self._settings,
                 llm_client=self._llm_client,
                 notifier=self._notifier,
+                calendar_client=self._calendar,
             )
             await orchestrator.run_premarket_pipeline(
                 PremarketRunRequest(
@@ -227,7 +232,11 @@ class WorkflowScheduler:
                 invalidation_level=inv,
                 max_position_size=max_size,
             )
-            service = DashboardService(session, settings=self._settings)
+            service = DashboardService(
+                session,
+                settings=self._settings,
+                calendar_client=self._calendar,
+            )
             res = await service.dispatch_bot_notification(notify_req, notifier=self._notifier)
 
             if res.dispatched or res.mode == "dry_run":
@@ -276,7 +285,11 @@ class WorkflowScheduler:
                     "Trigger poll market feed failed; falling back to persisted spot price."
                 )
 
-            service = DashboardService(session, settings=self._settings)
+            service = DashboardService(
+                session,
+                settings=self._settings,
+                calendar_client=self._calendar,
+            )
             eval_res = await service.evaluate_triggers(
                 TriggerEvaluateRequest(
                     current_price=spot,

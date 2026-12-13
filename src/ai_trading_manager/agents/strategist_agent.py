@@ -1,5 +1,6 @@
 """Strategist generative agent synthesizing daily If-Then A/B/C playbook."""
 
+from collections.abc import Sequence
 from decimal import Decimal
 
 from ai_trading_manager.agents.llm_client import GeminiStructuredClient
@@ -14,7 +15,9 @@ from ai_trading_manager.schemas.agents import (
     StrategistPlaybookOutput,
     StrategistScenario,
 )
+from ai_trading_manager.schemas.calendar import EconomicEvent
 from ai_trading_manager.schemas.market import CorrelationPulseOutput, MultiTimeframeChartOutput
+from ai_trading_manager.services.economic_calendar import format_events_for_prompt
 
 STRATEGIST_SYSTEM_PROMPT = (
     "You are the Lead XAU/USD Strategist. Synthesize deterministic Market Pulse, Chart Engine "
@@ -36,6 +39,8 @@ async def run_strategist_agent(
     active_lessons: list[LessonLearnedRule],
     red_team_feedback: RedTeamAuditOutput | None = None,
     revision_round: int = 1,
+    live_news_digest: str | None = None,
+    economic_events: Sequence[EconomicEvent] | None = None,
 ) -> tuple[StrategistPlaybookOutput, LlmMode]:
     """Generate or revise Today's Playbook · Gold with Scenarios A/B/C and hedges."""
     lessons_block = (
@@ -63,6 +68,12 @@ async def run_strategist_agent(
     confluence_line = (
         f"18-TF Tiered Resonance: {chart.confluence_summary}\n" if chart.confluence_summary else ""
     )
+    calendar_block = (
+        f"USD Economic Calendar Today:\n{format_events_for_prompt(economic_events)}\n"
+        if economic_events
+        else ""
+    )
+    digest_block = f"Live Grounded News Digest:\n{live_news_digest}\n" if live_news_digest else ""
     user_prompt = (
         f"Revision Round: {revision_round}\n"
         f"Spot XAU/USD: {spot_px:.4f} | Anomaly: {pulse.anomaly_label}\n"
@@ -70,6 +81,8 @@ async def run_strategist_agent(
         f"Chart 4H: {tf_4h.macd.summary_label}, EMA52={tf_4h.ema_52:.4f}\n"
         f"Chart Daily: {tf_1d.macd.summary_label}, EMA52={tf_1d.ema_52:.4f}\n"
         f"{confluence_line}"
+        f"{calendar_block}"
+        f"{digest_block}"
         f"Deterministic RiskEngine Floor: Invalidation={risk.invalidation_level:.4f}, "
         f"MaxSize={risk.max_position_size:.4f} oz, ATR(14)={risk.atr_14:.4f}\n"
         f"News ({news.bias}): {news.catalysts}\n"

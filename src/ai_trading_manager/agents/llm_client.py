@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any, TypeVar
 
@@ -9,6 +10,8 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from ai_trading_manager.schemas.agents import LlmMode
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -121,3 +124,66 @@ class GeminiStructuredClient:
             return validated, "gemini"
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, ValidationError):
             return fallback_factory(), "offline_mock"
+
+    async def generate_grounded_news_digest(
+        self,
+        trading_date: str,
+        spot_price: str,
+        calendar_context: str = "",
+    ) -> str | None:
+        """Step 1 grounding call using Google Search (plain text only, no responseSchema)."""
+        if not self._api_key:
+            return None
+
+        system_prompt = (
+            "You are a concise macroeconomic & commodities news researcher for Gold (XAU/USD). "
+            "Summarize today's breaking catalysts covering spot gold, Federal Reserve / FOMC, "
+            "US inflation/employment releases, Treasury yields, and major geopolitical drivers "
+            "in 4-6 factual bullet points."
+        )
+        cal_section = f"Upcoming USD Calendar:\n{calendar_context}\n" if calendar_context else ""
+        user_prompt = (
+            f"Trading Date: {trading_date} | Spot XAU/USD: {spot_price}\n"
+            f"{cal_section}"
+            "Search live financial news for today's top XAU/USD, Fed, US CPI/NFP, and USD "
+            "macro catalysts and return a concise plain-text bullet digest."
+        )
+        self.recorded_prompts.append(("agents/news_grounding", user_prompt))
+
+        url = f"{GEMINI_API_BASE}/{self._model}:generateContent"
+        # Gemini 2.5 Flash rejects google_search when combined with responseSchema / JSON MIME.
+        body: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"temperature": 0.2},
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self._api_key,
+        }
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout,
+                transport=self._transport,
+            ) as client:
+                response = await client.post(url, json=body, headers=headers)
+                response.raise_for_status()
+                payload = response.json()
+
+            parts = payload["candidates"][0]["content"]["parts"]
+            text_chunks = [
+                str(part["text"]).strip()
+                for part in parts
+                if isinstance(part, dict) and part.get("text")
+            ]
+            digest = "\n".join(chunk for chunk in text_chunks if chunk).strip()
+            return digest or None
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            logger.warning(
+                "Gemini live news grounding failed (%s: %s); proceeding without web digest.",
+                type(exc).__name__,
+                exc,
+            )
+            return None

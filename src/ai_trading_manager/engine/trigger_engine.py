@@ -5,9 +5,11 @@ and Red Team DXY hedge conditions with cooldown-based noise suppression.
 Zero LLM calls, zero HTTP calls, zero ORM/DB imports.
 """
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import ROUND_DOWN, Decimal
 
+from ai_trading_manager.schemas.calendar import EconomicEvent
 from ai_trading_manager.schemas.trigger import (
     TriggerEvaluationInput,
     TriggerEvaluationResult,
@@ -40,6 +42,42 @@ def is_spot_gold_weekend_closed(dt_utc: datetime, market_tz: tzinfo = MYT_TZ) ->
     return weekday == 0 and hm < (6, 0)
 
 
+def is_in_whipsaw_lockout(
+    eval_utc: datetime,
+    events: Sequence[EconomicEvent],
+    before_minutes: int = 15,
+    after_minutes: int = 15,
+) -> EconomicEvent | None:
+    """Return matching USD High-impact event if eval_utc is inside [T - before, T + after]."""
+    now_utc = _ensure_utc(eval_utc)
+    for event in events:
+        if event.country.upper() != "USD" or event.impact != "High":
+            continue
+        event_utc = _ensure_utc(event.scheduled_at_utc)
+        delta_minutes = (event_utc - now_utc).total_seconds() / 60.0
+        if -after_minutes <= delta_minutes <= before_minutes:
+            return event
+    return None
+
+
+def find_pre_event_alert(
+    eval_utc: datetime,
+    events: Sequence[EconomicEvent],
+    alert_minutes: int = 30,
+) -> EconomicEvent | None:
+    """Return soonest USD High-impact event when 0 < minutes_until_event <= alert_minutes."""
+    now_utc = _ensure_utc(eval_utc)
+    soonest: tuple[float, EconomicEvent] | None = None
+    for event in events:
+        if event.country.upper() != "USD" or event.impact != "High":
+            continue
+        event_utc = _ensure_utc(event.scheduled_at_utc)
+        minutes_until = (event_utc - now_utc).total_seconds() / 60.0
+        if 0 < minutes_until <= alert_minutes and (soonest is None or minutes_until < soonest[0]):
+            soonest = (minutes_until, event)
+    return soonest[1] if soonest is not None else None
+
+
 def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationResult:
     """Evaluate Scenarios A/B/C & DXY hedge rules with single-fire dedup and weekend silence.
 
@@ -68,7 +106,14 @@ def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationR
         )
 
     candidates: list[TriggerMatch] = []
+    pre_suppressed_codes: list[str] = []
     invalidation_fired = params.current_price <= params.invalidation_level
+    lockout_event = is_in_whipsaw_lockout(
+        eval_utc=eval_utc,
+        events=params.upcoming_high_impact_events,
+        before_minutes=params.whipsaw_lockout_before_minutes,
+        after_minutes=params.whipsaw_lockout_after_minutes,
+    )
 
     if invalidation_fired:
         candidates.append(
@@ -87,35 +132,41 @@ def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationR
         )
     else:
         if params.current_price >= params.breakout_price:
-            candidates.append(
-                TriggerMatch(
-                    playbook_id=params.playbook_id,
-                    scenario_code="A",
-                    direction="LONG",
-                    trigger_price=params.current_price,
-                    invalidation_level=params.invalidation_level,
-                    max_position_size=params.max_position_size,
-                    rule_matched=(
-                        f"XAUUSD ({params.current_price:.4f}) >= "
-                        f"Breakout ({params.breakout_price:.4f})"
-                    ),
+            if lockout_event is not None:
+                pre_suppressed_codes.append("A")
+            else:
+                candidates.append(
+                    TriggerMatch(
+                        playbook_id=params.playbook_id,
+                        scenario_code="A",
+                        direction="LONG",
+                        trigger_price=params.current_price,
+                        invalidation_level=params.invalidation_level,
+                        max_position_size=params.max_position_size,
+                        rule_matched=(
+                            f"XAUUSD ({params.current_price:.4f}) >= "
+                            f"Breakout ({params.breakout_price:.4f})"
+                        ),
+                    )
                 )
-            )
         elif params.pullback_low <= params.current_price <= params.pullback_high:
-            candidates.append(
-                TriggerMatch(
-                    playbook_id=params.playbook_id,
-                    scenario_code="B",
-                    direction="LONG",
-                    trigger_price=params.current_price,
-                    invalidation_level=params.invalidation_level,
-                    max_position_size=params.max_position_size,
-                    rule_matched=(
-                        f"XAUUSD ({params.current_price:.4f}) in Pullback Zone "
-                        f"({params.pullback_low:.4f}-{params.pullback_high:.4f})"
-                    ),
+            if lockout_event is not None:
+                pre_suppressed_codes.append("B")
+            else:
+                candidates.append(
+                    TriggerMatch(
+                        playbook_id=params.playbook_id,
+                        scenario_code="B",
+                        direction="LONG",
+                        trigger_price=params.current_price,
+                        invalidation_level=params.invalidation_level,
+                        max_position_size=params.max_position_size,
+                        rule_matched=(
+                            f"XAUUSD ({params.current_price:.4f}) in Pullback Zone "
+                            f"({params.pullback_low:.4f}-{params.pullback_high:.4f})"
+                        ),
+                    )
                 )
-            )
 
         if params.dxy_price is not None and params.dxy_price > params.dxy_hedge_threshold:
             reduced_size = (params.max_position_size * HALF).quantize(
@@ -136,8 +187,33 @@ def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationR
                 )
             )
 
+        pre_event = find_pre_event_alert(
+            eval_utc=eval_utc,
+            events=params.upcoming_high_impact_events,
+            alert_minutes=params.pre_event_alert_minutes,
+        )
+        if pre_event is not None:
+            reduced_size = (params.max_position_size * HALF).quantize(
+                SIZE_QUANT, rounding=ROUND_DOWN
+            )
+            myt_str = pre_event.scheduled_at_myt.strftime("%H:%M MYT")
+            candidates.append(
+                TriggerMatch(
+                    playbook_id=params.playbook_id,
+                    scenario_code="PRE_EVENT_HEDGE",
+                    direction="REDUCE",
+                    trigger_price=params.current_price,
+                    invalidation_level=params.invalidation_level,
+                    max_position_size=reduced_size,
+                    rule_matched=(
+                        f"T-{params.pre_event_alert_minutes}m USD High-Impact Release: "
+                        f"{pre_event.title} at {myt_str}"
+                    ),
+                )
+            )
+
     matches: list[TriggerMatch] = []
-    suppressed_codes: list[str] = []
+    suppressed_codes: list[str] = list(pre_suppressed_codes)
 
     for candidate in candidates:
         if candidate.scenario_code in params.already_alerted_codes:

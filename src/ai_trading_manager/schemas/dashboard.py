@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ai_trading_manager.schemas.calendar import EconomicEvent
+
 
 class HealthResponse(BaseModel):
     """Health check response."""
@@ -134,6 +136,10 @@ class PlaybookTodayResponse(BaseModel):
     reviewer_summary: ReviewerSummaryDTO = Field(serialization_alias="reviewerSummary")
     max_position_size_oz: str = Field(serialization_alias="maxPositionSizeOz")
     max_position_size_lots: str = Field(serialization_alias="maxPositionSizeLots")
+    high_impact_events: list[EconomicEvent] = Field(
+        default_factory=list,
+        serialization_alias="highImpactEvents",
+    )
     scenarios: list[ScenarioCardDTO]
     node_payloads: dict[str, dict[str, Any]] = Field(serialization_alias="nodePayloads")
 

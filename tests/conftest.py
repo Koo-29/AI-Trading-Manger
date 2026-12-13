@@ -10,6 +10,7 @@ from ai_trading_manager.core.config import Settings, get_settings
 from ai_trading_manager.db.base import Base
 from ai_trading_manager.db.session import get_db_session
 from ai_trading_manager.main import create_app
+from ai_trading_manager.services.economic_calendar import clear_economic_calendar_cache
 
 
 @pytest.fixture(autouse=True)
@@ -23,10 +24,16 @@ def _isolate_test_settings(monkeypatch: pytest.MonkeyPatch) -> Generator[None, N
         "LLM_API_KEY",
         "TWELVEDATA_API_KEY",
         "TWELVEDATA_BASE_URL",
+        "ENABLE_NEWS_GROUNDING",
+        "ECONOMIC_CALENDAR_ENABLED",
     ):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("ECONOMIC_CALENDAR_ENABLED", "false")
+    monkeypatch.setenv("ENABLE_NEWS_GROUNDING", "false")
+    clear_economic_calendar_cache()
     get_settings.cache_clear()
     yield
+    clear_economic_calendar_cache()
     get_settings.cache_clear()
 
 

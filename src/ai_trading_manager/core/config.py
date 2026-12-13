@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     max_red_team_rounds: int = 3
     trigger_cooldown_seconds: int = 900
     default_dxy_hedge_threshold: Decimal = Decimal("105.2000")
+    economic_calendar_enabled: bool = True
+    economic_calendar_url: str = "https://nfs.faireconomy.media/ff_calendar_thisweek.xml"
+    economic_calendar_ttl_seconds: int = 21600
+    pre_event_alert_minutes: int = 30
+    whipsaw_lockout_before_minutes: int = 15
+    whipsaw_lockout_after_minutes: int = 15
 
     # External Integrations (loaded strictly from env, never hardcoded)
     telegram_bot_token: str | None = None
@@ -38,6 +44,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     llm_api_key: str | None = None
     llm_model: str = "gemini-2.5-pro"
+    enable_news_grounding: bool = True
     twelvedata_api_key: str | None = None
     twelvedata_base_url: str = "https://api.twelvedata.com"
 
