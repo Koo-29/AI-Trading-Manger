@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     llm_api_key: str | None = None
     llm_model: str = "gemini-2.5-pro"
+    twelvedata_api_key: str | None = None
+    twelvedata_base_url: str = "https://api.twelvedata.com"
 
     @property
     def resolved_gemini_api_key(self) -> str | None:
@@ -48,6 +50,14 @@ class Settings(BaseSettings):
     def resolved_gemini_model(self) -> str:
         """Resolve Gemini model identifier from GEMINI_MODEL or LLM_MODEL."""
         return self.gemini_model or self.llm_model
+
+    @property
+    def resolved_twelvedata_api_key(self) -> str | None:
+        """Return stripped Twelve Data API key or None when unset/blank."""
+        if self.twelvedata_api_key is None:
+            return None
+        cleaned = self.twelvedata_api_key.strip()
+        return cleaned or None
 
 
 @lru_cache
