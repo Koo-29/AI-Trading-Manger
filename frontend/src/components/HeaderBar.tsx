@@ -1,4 +1,14 @@
-import { BarChart3, Crosshair, LayoutDashboard, Loader2, Lock, Play, Send } from 'lucide-react';
+import {
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  LayoutDashboard,
+  Loader2,
+  Lock,
+  Play,
+  Send,
+} from 'lucide-react';
 import type {
   EngineMetricsResponse,
   NotifyResult,
@@ -20,7 +30,9 @@ export interface HeaderBarProps {
   readonly notifyResult: NotifyResult;
   readonly premarketRun: PremarketRunState;
   readonly mode: WorkspaceMode;
+  readonly pipelineCollapsed: boolean;
   readonly onModeChange: (mode: WorkspaceMode) => void;
+  readonly onTogglePipeline: () => void;
   readonly onPushTelegram: () => Promise<void>;
   readonly onRunPremarket: () => Promise<void>;
 }
@@ -73,7 +85,9 @@ export function HeaderBar({
   notifyResult,
   premarketRun,
   mode,
+  pipelineCollapsed,
   onModeChange,
+  onTogglePipeline,
   onPushTelegram,
   onRunPremarket,
 }: HeaderBarProps): JSX.Element {
@@ -103,31 +117,54 @@ export function HeaderBar({
           </span>
         </div>
 
-        {/* Center: Workspace Mode Switcher */}
-        <nav
-          aria-label="Workspace mode"
-          className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-canvas border border-hairline"
-        >
-          {MODE_TABS.map(({ mode: tabMode, label, Icon }) => {
-            const active = tabMode === mode;
-            return (
-              <button
-                key={tabMode}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onModeChange(tabMode)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
-                    : 'text-ink-secondary hover:text-ink-primary'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-signal-engine' : ''}`} />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        {/* Center: Workspace Mode Switcher + Quick Pipeline Toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <nav
+            aria-label="Workspace mode"
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-canvas border border-hairline"
+          >
+            {MODE_TABS.map(({ mode: tabMode, label, Icon }) => {
+              const active = tabMode === mode;
+              return (
+                <button
+                  key={tabMode}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onModeChange(tabMode)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
+                      : 'text-ink-secondary hover:text-ink-primary'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-signal-engine' : ''}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {mode === 'command' && (
+            <button
+              type="button"
+              onClick={onTogglePipeline}
+              aria-pressed={!pipelineCollapsed}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-canvas border border-hairline hover:border-ink-muted/60 text-xs font-mono text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
+            >
+              {pipelineCollapsed ? (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5 text-signal-engine" />
+                  <span>Show Pipeline</span>
+                </>
+              ) : (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5 text-signal-engine" />
+                  <span>Hide Pipeline</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
 
         {/* Right: Single-Trade Risk Cap + Compact Telegram Push CTA + Status Tooltip Badge */}
         <div className="flex flex-wrap items-center gap-2.5">
