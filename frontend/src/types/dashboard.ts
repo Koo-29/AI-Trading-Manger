@@ -111,6 +111,28 @@ export interface EngineMetricsResponse {
   readonly chartSignals: readonly TimeframeSignal[];
 }
 
+export interface EconomicEvent {
+  readonly event_id: string;
+  readonly title: string;
+  readonly country: string;
+  readonly impact: 'High' | 'Medium';
+  readonly scheduled_at_utc: string;
+  readonly scheduled_at_myt: string;
+  readonly forecast: string;
+  readonly previous: string;
+}
+
+/** Deterministic Decimal ladder levels from `engine/` (exact 4dp strings). */
+export interface PriceLadderLevels {
+  readonly stopLoss: DecimalString;
+  readonly pullbackLow: DecimalString;
+  readonly pullbackHigh: DecimalString;
+  readonly spot: DecimalString;
+  readonly breakout: DecimalString;
+  readonly tp1: DecimalString;
+  readonly tp2: DecimalString;
+}
+
 export interface PlaybookTodayResponse {
   readonly playbookId: number;
   readonly tradingDate: string;
@@ -139,6 +161,8 @@ export interface PlaybookTodayResponse {
   };
   readonly maxPositionSizeOz: DecimalString;
   readonly maxPositionSizeLots: DecimalString;
+  readonly highImpactEvents?: readonly EconomicEvent[];
+  readonly priceLadder?: PriceLadderLevels;
   readonly scenarios: readonly ScenarioCardData[];
   readonly nodePayloads: Readonly<Record<NodeId, Record<string, unknown>>>;
 }
@@ -169,4 +193,48 @@ export interface SchedulerStatusResponse {
 export interface PremarketRunState {
   readonly status: 'idle' | 'running' | 'success' | 'error';
   readonly message: string;
+}
+
+export type WorkspaceMode = 'command' | 'execution' | 'analytics';
+
+export interface LessonRule {
+  readonly id: number;
+  readonly symbol: string;
+  readonly category: string;
+  readonly rule_text: string;
+  readonly confidence_weight: number;
+  readonly is_active: boolean;
+  readonly created_at: string;
+}
+
+export interface TriggerEventRecord {
+  readonly id: number;
+  readonly playbook_id: number;
+  readonly scenario_code: string;
+  readonly direction: string;
+  readonly trigger_price: DecimalString;
+  readonly invalidation_level: DecimalString;
+  readonly max_position_size: DecimalString;
+  readonly max_position_size_lots: DecimalString;
+  readonly rule_matched: string;
+  readonly notified_at: string | null;
+  readonly triggered_at: string;
+}
+
+export interface RedTeamReviewRecord {
+  readonly id: number;
+  readonly playbook_id: number;
+  readonly revision_round: number;
+  readonly verdict: string;
+  readonly bear_case_summary: string;
+  readonly flaws_found: readonly string[];
+  readonly required_hedges: readonly string[];
+  readonly referenced_lesson_ids: readonly number[];
+  readonly created_at: string;
+}
+
+export interface ReviewHistory {
+  readonly lessons: readonly LessonRule[];
+  readonly triggers: readonly TriggerEventRecord[];
+  readonly reviews: readonly RedTeamReviewRecord[];
 }

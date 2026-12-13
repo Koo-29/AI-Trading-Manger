@@ -1,17 +1,40 @@
 import { useCallback, useEffect, useState } from 'react';
-import { MOCK_ENGINE_METRICS, MOCK_PLAYBOOK_TODAY } from '../data/mockData';
+import { MOCK_ENGINE_METRICS, MOCK_PLAYBOOK_TODAY, MOCK_REVIEW_HISTORY } from '../data/mockData';
 import type {
   EngineMetricsResponse,
+  LessonRule,
   NodeId,
   NotifyResult,
   PlaybookTodayResponse,
   PremarketRunState,
+  RedTeamReviewRecord,
+  ReviewHistory,
   SchedulerStatusResponse,
+  TriggerEventRecord,
 } from '../types/dashboard';
+
+async function fetchJsonOr<T>(url: string, fallback: T): Promise<T> {
+  try {
+    const res = await fetch(url);
+    return res.ok ? ((await res.json()) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function fetchReviewHistory(playbookId: number): Promise<ReviewHistory> {
+  const [lessons, triggers, reviews] = await Promise.all([
+    fetchJsonOr<LessonRule[]>('/api/v1/lessons', []),
+    fetchJsonOr<TriggerEventRecord[]>(`/api/v1/playbooks/${playbookId}/triggers`, []),
+    fetchJsonOr<RedTeamReviewRecord[]>(`/api/v1/playbooks/${playbookId}/reviews`, []),
+  ]);
+  return { lessons, triggers, reviews };
+}
 
 interface UseTradingDashboardReturn {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
+  readonly reviewHistory: ReviewHistory;
   readonly schedulerStatus: SchedulerStatusResponse | null;
   readonly selectedNode: NodeId;
   readonly inspectorOpen: boolean;
@@ -27,6 +50,7 @@ interface UseTradingDashboardReturn {
 export function useTradingDashboard(): UseTradingDashboardReturn {
   const [metrics, setMetrics] = useState<EngineMetricsResponse>(MOCK_ENGINE_METRICS);
   const [playbook, setPlaybook] = useState<PlaybookTodayResponse>(MOCK_PLAYBOOK_TODAY);
+  const [reviewHistory, setReviewHistory] = useState<ReviewHistory>(MOCK_REVIEW_HISTORY);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusResponse | null>(null);
   const [selectedNode, setSelectedNode] = useState<NodeId>('engine/risk');
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
@@ -62,10 +86,12 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
         if (schedulerRes !== null && schedulerRes.ok) {
           schedulerJson = (await schedulerRes.json()) as SchedulerStatusResponse;
         }
+        const historyJson = await fetchReviewHistory(playbookJson.playbookId);
 
         if (!isCancelled?.()) {
           setPlaybook(playbookJson);
           setMetrics(metricsJson);
+          setReviewHistory(historyJson);
           if (schedulerJson !== null) {
             setSchedulerStatus(schedulerJson);
           }
@@ -177,6 +203,7 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
   return {
     metrics,
     playbook,
+    reviewHistory,
     schedulerStatus,
     selectedNode,
     inspectorOpen,

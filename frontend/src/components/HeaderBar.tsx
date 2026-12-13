@@ -1,10 +1,17 @@
-import { Loader2, Lock, Play, Send } from 'lucide-react';
+import { BarChart3, Crosshair, LayoutDashboard, Loader2, Lock, Play, Send } from 'lucide-react';
 import type {
   EngineMetricsResponse,
   NotifyResult,
   PlaybookTodayResponse,
   PremarketRunState,
+  WorkspaceMode,
 } from '../types/dashboard';
+
+const MODE_TABS: readonly { mode: WorkspaceMode; label: string; Icon: typeof LayoutDashboard }[] = [
+  { mode: 'command', label: 'Command', Icon: LayoutDashboard },
+  { mode: 'execution', label: 'Execution', Icon: Crosshair },
+  { mode: 'analytics', label: 'Analytics & Review', Icon: BarChart3 },
+];
 
 export interface HeaderBarProps {
   readonly metrics: EngineMetricsResponse;
@@ -12,6 +19,8 @@ export interface HeaderBarProps {
   readonly dataSource: 'live' | 'mock';
   readonly notifyResult: NotifyResult;
   readonly premarketRun: PremarketRunState;
+  readonly mode: WorkspaceMode;
+  readonly onModeChange: (mode: WorkspaceMode) => void;
   readonly onPushTelegram: () => Promise<void>;
   readonly onRunPremarket: () => Promise<void>;
 }
@@ -63,6 +72,8 @@ export function HeaderBar({
   dataSource,
   notifyResult,
   premarketRun,
+  mode,
+  onModeChange,
   onPushTelegram,
   onRunPremarket,
 }: HeaderBarProps): JSX.Element {
@@ -91,6 +102,32 @@ export function HeaderBar({
             {metrics.tradingDate}
           </span>
         </div>
+
+        {/* Center: Workspace Mode Switcher */}
+        <nav
+          aria-label="Workspace mode"
+          className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-canvas border border-hairline"
+        >
+          {MODE_TABS.map(({ mode: tabMode, label, Icon }) => {
+            const active = tabMode === mode;
+            return (
+              <button
+                key={tabMode}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onModeChange(tabMode)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 ${active ? 'text-signal-engine' : ''}`} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Right: Single-Trade Risk Cap + Compact Telegram Push CTA + Status Tooltip Badge */}
         <div className="flex flex-wrap items-center gap-2.5">
