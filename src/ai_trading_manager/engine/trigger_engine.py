@@ -5,7 +5,7 @@ and Red Team DXY hedge conditions with cooldown-based noise suppression.
 Zero LLM calls, zero HTTP calls, zero ORM/DB imports.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import ROUND_DOWN, Decimal
 
 from ai_trading_manager.schemas.trigger import (
@@ -18,6 +18,7 @@ SIZE_QUANT = Decimal("0.0001")
 ZERO = Decimal("0")
 HALF = Decimal("0.50")
 ACTIVE_WATCH_STATUSES = frozenset({"WATCHING", "TRIGGERED"})
+MYT_TZ = timezone(timedelta(hours=8))
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -27,8 +28,20 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
+def is_spot_gold_weekend_closed(dt_utc: datetime, market_tz: tzinfo = MYT_TZ) -> bool:
+    """Return True during spot XAU/USD weekend closure (Sat 05:00 MYT - Mon 06:00 MYT)."""
+    local_dt = _ensure_utc(dt_utc).astimezone(market_tz)
+    weekday = local_dt.weekday()  # Mon=0 .. Sat=5, Sun=6
+    hm = (local_dt.hour, local_dt.minute)
+    if weekday == 5 and hm >= (5, 0):
+        return True
+    if weekday == 6:
+        return True
+    return weekday == 0 and hm < (6, 0)
+
+
 def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationResult:
-    """Evaluate Scenarios A/B/C & DXY hedge rules with cooldown deduplication.
+    """Evaluate Scenarios A/B/C & DXY hedge rules with single-fire dedup and weekend silence.
 
     Priority order:
     1. Scenario C (Hard Invalidation): price <= invalidation_level -> FLAT (overrides A/B/HEDGE)
@@ -39,6 +52,14 @@ def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationR
     eval_utc = _ensure_utc(params.evaluated_at)
 
     if params.playbook_status not in ACTIVE_WATCH_STATUSES:
+        return TriggerEvaluationResult(
+            evaluated_at=eval_utc,
+            silent=True,
+            matches=[],
+            suppressed_codes=[],
+        )
+
+    if params.respect_weekend_closure and is_spot_gold_weekend_closed(eval_utc):
         return TriggerEvaluationResult(
             evaluated_at=eval_utc,
             silent=True,
@@ -119,8 +140,15 @@ def evaluate_trigger_rules(params: TriggerEvaluationInput) -> TriggerEvaluationR
     suppressed_codes: list[str] = []
 
     for candidate in candidates:
+        if candidate.scenario_code in params.already_alerted_codes:
+            suppressed_codes.append(candidate.scenario_code)
+            continue
+
         last_ts = params.last_triggered_at_by_code.get(candidate.scenario_code)
         if last_ts is not None:
+            if params.single_fire_per_playbook:
+                suppressed_codes.append(candidate.scenario_code)
+                continue
             elapsed = (eval_utc - _ensure_utc(last_ts)).total_seconds()
             if elapsed < params.cooldown_seconds:
                 suppressed_codes.append(candidate.scenario_code)

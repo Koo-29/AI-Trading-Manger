@@ -720,12 +720,17 @@ class DashboardService:
                 pullback_high = Decimal(str(chart_report.payload["pullback_high"]))
 
         prior_events = await self._repo.list_trigger_events(playbook.id)
+        already_alerted_codes = {
+            event.scenario_code for event in prior_events if event.notified_at is not None
+        }
         last_triggered_by_code: dict[str, datetime] = {}
         for event in prior_events:
-            if event.scenario_code not in last_triggered_by_code:
+            if (event.notified_at is None or not request.dispatch_telegram) and (
+                event.scenario_code not in last_triggered_by_code
+            ):
                 last_triggered_by_code[event.scenario_code] = event.triggered_at
 
-        now_utc = datetime.now(UTC)
+        now_utc = request.evaluated_at_utc or datetime.now(UTC)
         eval_result = evaluate_trigger_rules(
             TriggerEvaluationInput(
                 playbook_id=playbook.id,
@@ -739,8 +744,11 @@ class DashboardService:
                 invalidation_level=risk.invalidation_level,
                 max_position_size=risk.max_position_size,
                 dxy_hedge_threshold=self._settings.default_dxy_hedge_threshold,
+                already_alerted_codes=already_alerted_codes,
                 last_triggered_at_by_code=last_triggered_by_code,
                 cooldown_seconds=self._settings.trigger_cooldown_seconds,
+                single_fire_per_playbook=not request.dispatch_telegram,
+                respect_weekend_closure=request.respect_weekend_closure,
                 evaluated_at=now_utc,
             )
         )

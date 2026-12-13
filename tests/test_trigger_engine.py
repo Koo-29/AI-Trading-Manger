@@ -1,11 +1,14 @@
 """Deterministic Decimal unit tests for engine/trigger_engine.py."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
-from ai_trading_manager.engine.trigger_engine import evaluate_trigger_rules
+from ai_trading_manager.engine.trigger_engine import (
+    evaluate_trigger_rules,
+    is_spot_gold_weekend_closed,
+)
 from ai_trading_manager.schemas.trigger import TriggerEvaluationInput
 
 
@@ -24,7 +27,7 @@ def _base_input(**overrides: object) -> TriggerEvaluationInput:
         "dxy_hedge_threshold": Decimal("105.2000"),
         "last_triggered_at_by_code": {},
         "cooldown_seconds": 900,
-        "evaluated_at": datetime(2026, 12, 12, 14, 0, tzinfo=UTC),
+        "evaluated_at": datetime(2026, 12, 14, 14, 0, tzinfo=UTC),  # Monday 22:00 MYT (market open)
     }
     defaults.update(overrides)
     return TriggerEvaluationInput.model_validate(defaults)
@@ -86,34 +89,99 @@ def test_dxy_hedge_patch_cuts_max_position_size_by_half_round_down() -> None:
     assert codes["HEDGE"].max_position_size == Decimal("20.5338")
 
 
-def test_cooldown_deduplication_and_naive_datetime_normalization() -> None:
-    """Duplicate ticks inside cooldown_seconds are suppressed; allowed after cooldown elapses."""
-    now_utc = datetime(2026, 12, 12, 14, 0, tzinfo=UTC)
-    naive_recent = datetime(2026, 12, 12, 13, 55, 0)  # 5 minutes ago, naive UTC from SQLite
+def test_per_playbook_single_fire_dedup_suppresses_after_cooldown_elapses() -> None:
+    """Once a scenario is alerted for a playbook, it never re-fires even hours later."""
+    now_utc = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
+    two_hours_ago = now_utc - timedelta(hours=2)
 
+    # Scenario A already alerted -> stays suppressed well past 900s cooldown; unalerted HEDGE fires.
     suppressed = evaluate_trigger_rules(
+        _base_input(
+            current_price=Decimal("2752.0000"),
+            dxy_price=Decimal("105.4000"),
+            already_alerted_codes={"A"},
+            evaluated_at=now_utc,
+        )
+    )
+    assert suppressed.silent is False
+    assert [m.scenario_code for m in suppressed.matches] == ["HEDGE"]
+    assert suppressed.suppressed_codes == ["A"]
+
+    # Default single_fire_per_playbook=True also suppresses via naive SQLite last_triggered_at.
+    naive_two_hours_ago = two_hours_ago.replace(tzinfo=None)
+    still_suppressed = evaluate_trigger_rules(
+        _base_input(
+            current_price=Decimal("2752.0000"),
+            dxy_price=Decimal("104.5000"),
+            last_triggered_at_by_code={"A": naive_two_hours_ago},
+            cooldown_seconds=900,
+            evaluated_at=now_utc,
+        )
+    )
+    assert still_suppressed.silent is True
+    assert still_suppressed.matches == []
+    assert still_suppressed.suppressed_codes == ["A"]
+
+
+def test_unnotified_retry_respects_cooldown_when_single_fire_disabled() -> None:
+    """Unsent failures may retry only after cooldown_seconds elapses."""
+    now_utc = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
+    naive_recent = datetime(2026, 12, 14, 13, 55, 0)
+
+    in_cooldown = evaluate_trigger_rules(
         _base_input(
             current_price=Decimal("2750.0000"),
             last_triggered_at_by_code={"A": naive_recent},
+            single_fire_per_playbook=False,
             cooldown_seconds=900,
             evaluated_at=now_utc,
         )
     )
-    assert suppressed.silent is True
-    assert suppressed.matches == []
-    assert suppressed.suppressed_codes == ["A"]
+    assert in_cooldown.silent is True
+    assert in_cooldown.suppressed_codes == ["A"]
 
-    expired = evaluate_trigger_rules(
+    after_cooldown = evaluate_trigger_rules(
         _base_input(
             current_price=Decimal("2750.0000"),
             last_triggered_at_by_code={"A": now_utc - timedelta(seconds=901)},
+            single_fire_per_playbook=False,
             cooldown_seconds=900,
             evaluated_at=now_utc,
         )
     )
-    assert expired.silent is False
-    assert len(expired.matches) == 1
-    assert expired.matches[0].scenario_code == "A"
+    assert after_cooldown.silent is False
+    assert [m.scenario_code for m in after_cooldown.matches] == ["A"]
+
+
+@pytest.mark.parametrize(
+    ("myt_dt", "expected_closed"),
+    [
+        (datetime(2026, 12, 12, 4, 59, tzinfo=timezone(timedelta(hours=8))), False),  # Sat 04:59
+        (datetime(2026, 12, 12, 5, 0, tzinfo=timezone(timedelta(hours=8))), True),  # Sat 05:00
+        (datetime(2026, 12, 13, 15, 0, tzinfo=timezone(timedelta(hours=8))), True),  # Sun 15:00
+        (datetime(2026, 12, 14, 5, 59, tzinfo=timezone(timedelta(hours=8))), True),  # Mon 05:59
+        (datetime(2026, 12, 14, 6, 0, tzinfo=timezone(timedelta(hours=8))), False),  # Mon 06:00
+    ],
+)
+def test_weekend_closure_silence_boundaries(myt_dt: datetime, expected_closed: bool) -> None:
+    """Spot gold weekend closure (Sat 05:00 MYT - Mon 06:00 MYT) silences trigger alerts."""
+    dt_utc = myt_dt.astimezone(UTC)
+    assert is_spot_gold_weekend_closed(dt_utc) is expected_closed
+
+    result = evaluate_trigger_rules(
+        _base_input(
+            current_price=Decimal("2760.0000"),
+            dxy_price=Decimal("106.0000"),
+            respect_weekend_closure=True,
+            evaluated_at=dt_utc,
+        )
+    )
+    if expected_closed:
+        assert result.silent is True
+        assert result.matches == []
+    else:
+        assert result.silent is False
+        assert {m.scenario_code for m in result.matches} == {"A", "HEDGE"}
 
 
 @pytest.mark.parametrize("status", ["DRAFT", "RED_TEAM_REVIEW", "REJECTED", "REVIEWED", "FAILED"])

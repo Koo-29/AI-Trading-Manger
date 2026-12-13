@@ -18,6 +18,7 @@ from ai_trading_manager.core.config import Settings, get_settings
 from ai_trading_manager.db.models.enums import PlaybookStatus
 from ai_trading_manager.db.repositories.workflow_repo import WorkflowRepository
 from ai_trading_manager.engine.risk_engine import format_decimal_4
+from ai_trading_manager.engine.trigger_engine import is_spot_gold_weekend_closed
 from ai_trading_manager.schemas.agents import DailyReviewRequest, PremarketRunRequest
 from ai_trading_manager.schemas.dashboard import BotNotifyRequest
 from ai_trading_manager.schemas.scheduler import SchedulerStatusResponse
@@ -247,6 +248,13 @@ class WorkflowScheduler:
     ) -> TriggerEvaluateResponse | None:
         """Poll spot price + DXY and run deterministic trigger watcher when active."""
         now = normalize_utc(now_utc or datetime.now(UTC))
+        if is_spot_gold_weekend_closed(now, self._tz):
+            self._watcher_active = False
+            self._last_trigger_poll_at_utc = now
+            self._last_error = None
+            logger.debug("Spot XAU/USD weekend market closure active; skipping trigger poll.")
+            return None
+
         async with self._session_factory() as session:
             repo = WorkflowRepository(session)
             playbook = await repo.get_latest_playbook("XAUUSD")
@@ -274,6 +282,8 @@ class WorkflowScheduler:
                     current_price=spot,
                     dxy_price=dxy,
                     dispatch_telegram=True,
+                    respect_weekend_closure=True,
+                    evaluated_at_utc=now,
                 ),
                 notifier=self._notifier,
             )
