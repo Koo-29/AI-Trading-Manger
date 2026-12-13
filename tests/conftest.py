@@ -1,14 +1,26 @@
 """Shared pytest fixtures for isolated async in-memory SQLite tests."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from ai_trading_manager.core.config import Settings, get_settings
 from ai_trading_manager.db.base import Base
 from ai_trading_manager.db.session import get_db_session
 from ai_trading_manager.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _isolate_test_settings(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Ensure local .env credentials never leak into offline pytest runs."""
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GEMINI_API_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture
