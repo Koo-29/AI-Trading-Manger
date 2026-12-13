@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import { AnalyticsReviewView } from './components/AnalyticsReviewView';
 import { CompactStatusBar } from './components/CompactStatusBar';
-import { ExecutionView } from './components/ExecutionView';
 import { HeaderBar } from './components/HeaderBar';
 import {
   DEFAULT_PIPELINE_HEIGHT,
@@ -91,15 +90,6 @@ export function App({ className = '' }: AppProps): JSX.Element {
             metrics={metrics}
             playbook={playbook}
             reviewHistory={reviewHistory}
-          />
-        </main>
-      ) : mode === 'execution' ? (
-        <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-          <ExecutionView
-            metrics={metrics}
-            playbook={playbook}
-            reviewHistory={reviewHistory}
-            schedulerStatus={schedulerStatus}
           />
         </main>
       ) : (
