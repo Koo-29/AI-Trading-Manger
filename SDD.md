@@ -1,193 +1,158 @@
 # Software Design Document (SDD) — AI Trading Manager
 
-**Version**: 0.2.0 (Phase 1 MVP + 24h Closed-Loop Multi-Agent Gold Workflow Architecture)  
-**Architecture Style**: Modular Layered Async Backend (FastAPI + SQLAlchemy 2.0 + Deterministic Quantitative Engine + Structured Multi-Agent Pipeline)
+**Version**: 1.0.0 (Shipped `v1.0` Production Architecture — Commit `60aa1dd`)  
+**Architecture Style**: Modular Layered Async FastAPI Backend + Deterministic Quantitative Engine + Two-Step Gemini Agent Loop + Dual-View React Workstation
 
-## 1. High-Level Architecture
+## 1. High-Level Full-Stack Architecture
 
-### 1.1 Layered Core Architecture (Phase 1)
+### 1.1 Layered System Topology
 
 ```text
-[Client / Telegram Bot / Future Web UI]
+[Desktop React Workstation (Command | Analytics & Review)]      [Mobile Telegram + MT5]
+                         │ REST JSON (/api/v1/*)                          ▲ HTML <code>
+                         ▼                                                │ Tap-to-Copy
+           [FastAPI Routers (api/v1/dashboard.py)]   <-- Pydantic v2 DTOs (schemas/)
+                         │
+          ┌──────────────┼──────────────────┐
+          ▼              ▼                  ▼
+   [services/]      [agents/]         [bot/notifier.py]
+   Dashboard,       Orchestrator,     HTML Telegram API
+   MarketFeed,      Scheduler,        Client (httpx)
+   Calendar XML     Two-Step Gemini
+          │              │
+          └──────┬───────┘
+                 ▼
+      [Deterministic engine/]        <-- Zero LLM, pure Decimal math:
+      correlations, indicators,          risk_engine, trigger_engine,
+      outcome_grader                     18-TF resampling
                  │
                  ▼
-       [FastAPI Routers (api/)]        <-- Pydantic v2 Schemas (schemas/)
+     [db/repositories/workflow_repo.py] <-- Async SQLAlchemy 2.0
                  │
                  ▼
-      [Domain Services (services/)]    <-- PnL, Risk/R-Multiple, Position Lifecycle
-                 │
-                 ▼
-     [Repositories (db/repositories/)] <-- Async SQLAlchemy 2.0 Queries
-                 │
-                 ▼
-      [ORM Models (db/models/)]        <-- Alembic Migrations -> SQLite / PostgreSQL
+     [db/models/workflow.py]         <-- Alembic (0001 -> 0003) -> SQLite / PostgreSQL
 ```
 
-### 1.2 24-Hour Closed-Loop Multi-Agent Gold Workflow (Phase 2–3)
-
-The system strictly separates **deterministic calculation & rule engines** (zero LLM cost, `Decimal` math) from **generative AI reasoning nodes** (Pydantic-validated structured JSON outputs).
+### 1.2 24-Hour Closed-Loop Multi-Agent Workflow (`Asia/Kuala_Lumpur`)
 
 ```mermaid
 flowchart TD
-    subgraph DeterministicEngine["Deterministic Quantitative & Rule Engine (Zero LLM)"]
-        MP["1. Market Pulse Agent<br/>~05:00-05:25<br/>XAU, DXY, Equities, BTC, Oil<br/>Cross-Asset Correlations & Anomalies"]
-        CH["3. Chart Agent<br/>~06:23<br/>Multi-TF MACD Zero-Line/Divergence<br/>EMA 52 S/R & ATR"]
-        RK["7. Risk Agent<br/>~07:53-08:00<br/>Account Budget + ATR + Correlation<br/>Hard Invalidation & Max Size"]
-        TR["8a. Trigger Agent (24/7)<br/>Live Price Watcher<br/>Silent When Unmet"]
+    subgraph Feeds["External Deterministic Feeds & Guardrails"]
+        TD["Twelve Data Spot XAU/USD (15m/1h/1d + /price)"]
+        YF["Yahoo Finance v8 Fallback (GC=F & Cross-Assets)"]
+        FF["Forex Factory Weekly USD XML (6h TTL Cache)"]
     end
 
-    subgraph GenerativeAgents["Generative AI Reasoning Nodes (Structured JSON)"]
-        NW["2a. News Agent<br/>~05:33-05:48<br/>Headlines, Calendar, Central Banks"]
-        MC["2b. Macro Agent<br/>~05:33-05:48<br/>30Y UST, Rate Futures, DXY"]
-        SN["4. Sentiment Agent<br/>~06:34<br/>Discussion, COT, ETF Flows, Price-in"]
-        ST["5. Strategist Agent<br/>~06:53-07:00<br/>Today's Playbook (Scenarios A/B/C)"]
-        RT["6. Red Team Agent<br/>~07:24-07:42<br/>Bear Case + Past Thesis Audit"]
-        RV["8b. Reviewer Agent<br/>Next Day ~04:43-04:52<br/>Post-Mortem Thesis & Execution Audit"]
+    subgraph DeterministicEngine["Deterministic Quantitative Engine (Zero LLM)"]
+        MP["05:00 Market Pulse (engine/correlations.py)<br/>Cross-Asset Correlations & Co-Rally Anomaly"]
+        CH["18-TF Chart Engine (engine/indicators.py)<br/>3-Base-Feed Resample -> MACD(12,26,9) + EMA52 + ATR14"]
+        RK["Risk Engine (engine/risk_engine.py)<br/>Hard SL Floor + 50% USD Event Haircut + MT5 Lots"]
+        TR["24/7 Trigger Watcher (engine/trigger_engine.py)<br/>1-Credit /price Poll, Weekend Silence, Whipsaw Lockout"]
+        OG["04:43 Outcome Grader (engine/outcome_grader.py)<br/>Intraday Bar Grading (WIN/LOSS/EXPIRED/NO_TRADE) & Net R"]
     end
 
-    KB[("Lesson Learned Rules DB<br/>(lesson_learned_rules)")]
-    TG_AM["Telegram Bot (08:00)<br/>AI Morning Briefing"]
-    TG_AL["Telegram Bot (Real-Time)<br/>Trade Recommendation Alert"]
+    subgraph GenerativeAgents["Generative Agents (Two-Step Gemini Search + Structured JSON)"]
+        GR["Step 1: Google Search Catalyst Digest (Plain Text)"]
+        NA["News / Macro / Sentiment Analysts (Structured JSON)"]
+        ST["Strategist Agent (If-Then Scenarios A/B/C + Hedge)"]
+        RT["Red Team Adversarial Loop (REJECTED -> Rewrite <= 3)"]
+        RV["04:43 Reviewer Agent (Post-Mortem & Lesson Rules)"]
+    end
 
-    MP -->|"Wake-up + Snapshot"| NW
-    MP -->|"Wake-up + Snapshot"| MC
-    MP --> CH
-    NW --> ST
-    MC --> ST
+    DB[("SQLite / PostgreSQL<br/>6 Workflow Tables + Lessons KB")]
+    TG["Telegram Bot (HTML <code> Tap-to-Copy)<br/>08:00 Briefing, T-30m Pre-Event, Instant Triggers"]
+    UI["React Workstation<br/>Command Mode | Analytics & Review"]
+
+    TD --> MP
+    TD --> CH
+    TD --> TR
+    YF --> MP
+    YF --> CH
+    FF --> RK
+    FF --> TR
+
+    MP --> GR
+    GR --> NA
+    FF --> NA
     CH --> ST
-    CH --> SN
-    SN --> ST
-
-    KB -.->|"Inject Active Rules"| ST
-    KB -.->|"Inject Past Thesis / Rules"| RT
+    NA --> ST
+    DB -.->|"Active Lesson Rules"| ST
+    DB -.->|"Past Thesis Rules"| RT
 
     ST -->|"DRAFT -> RED_TEAM_REVIEW"| RT
-    RT -->|"REJECTED: Missing Hedge / Logic Flaw<br/>(Loop <= max_rounds)"| ST
+    RT -->|"REJECTED (Add Hedge)"| ST
     RT -->|"APPROVED"| RK
+    RK -->|"RISK_APPROVED -> WATCHING"| DB
+    RK -->|"08:00 Briefing"| TG
+    RK -->|"Locked Limits"| TR
 
-    RK -->|"RISK_APPROVED -> WATCHING"| TG_AM
-    RK -->|"Activate Scenarios A/B/C + Hard Limits"| TR
-
-    TR -->|"Condition Hit -> TRIGGERED"| TG_AL
-    TR -->|"No Match -> Stay Silent"| TR
-
-    TG_AL -.->|"Logged Executions & Actuals"| RV
-    TR -.->|"End-of-Day Outcome"| RV
-    RV -->|"Distill New Rules -> REVIEWED"| KB
-    RV -->|"Next Cycle Ready"| MP
+    TR -->|"Single-Fire Match -> TRIGGERED"| TG
+    TR -->|"Persist TriggerEvent"| DB
+    TR -.->|"04:43 Cutoff Bars & Triggers"| OG
+    OG -->|"Persist outcome + realized_r"| DB
+    OG --> RV
+    RV -->|"Distill LessonLearnedRule -> REVIEWED"| DB
+    DB --> UI
 ```
 
-## 2. Configuration & Database Engine (§2)
+---
 
-- **`src/ai_trading_manager/core/config.py`**: Uses `pydantic_settings.BaseSettings` (`Settings`) loaded from `.env` with sensible local defaults (`DATABASE_URL=sqlite+aiosqlite:///./data/trading_manager.db`, plus Phase 2–3 settings for `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `LLM_API_KEY`, `LLM_MODEL`, `WORKFLOW_TIMEZONE=Asia/Shanghai`, `MAX_RED_TEAM_ROUNDS=3`, `DEFAULT_RISK_PCT=0.01`).
-- **`src/ai_trading_manager/db/session.py`**: Exposes `create_async_engine`, `async_sessionmaker[AsyncSession]`, and FastAPI dependency `get_db_session()`.
-- **`src/ai_trading_manager/db/base.py`**: Declarative `Base` with common `TimestampMixin` (`created_at`, `updated_at` in UTC).
+## 2. Configuration (`core/config.py`) & Database Session (`db/session.py`, `main.py`)
 
-## 3. Database Schema (§3)
+Settings are loaded strictly from environment variables / `.env` via `pydantic_settings.BaseSettings` (`extra="ignore"`):
 
-### §3.1 `trading_accounts`
-| Column | Type | Constraints |
+| Setting Key | Shipped Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./data/trading_manager.db` | Async SQLAlchemy URL (`aiosqlite` / `asyncpg`) |
+| `WORKFLOW_TIMEZONE` | `"Asia/Kuala_Lumpur"` | Trading-session clock (falls back to `UTC+08:00` if `tzdata` missing on Windows) |
+| `ENABLE_SCHEDULER` | `True` | Enables asyncio 24h loop in FastAPI `lifespan` (disabled automatically under `pytest`) |
+| `SCHEDULER_POLL_INTERVAL_SECONDS` | `60` | Live 24/7 watcher trigger polling cadence |
+| `SCHEDULER_TICK_INTERVAL_SECONDS` | `15.0` | Internal scheduler wake-up tick interval |
+| `DEFAULT_ACCOUNT_BALANCE` | `Decimal("100000.00000000")` | Default capital used by deterministic `RiskCalibrationInput` |
+| `DEFAULT_RISK_PCT` | `Decimal("0.01")` | Per-trade risk budget fraction (`1%`) |
+| `DEFAULT_ATR_MULTIPLIER` | `Decimal("1.20")` | Minimum stop distance floor (`1.20 * ATR(14)`) |
+| `MAX_RED_TEAM_ROUNDS` | `3` | Hard retry cap for `Strategist <-> Red Team` loop |
+| `TRIGGER_COOLDOWN_SECONDS` | `900` | Minimum cooldown safety window (`15m`) alongside per-playbook dedup |
+| `DEFAULT_DXY_HEDGE_THRESHOLD` | `Decimal("105.2000")` | Default Red Team DXY inverse hedge trigger |
+| `ECONOMIC_CALENDAR_ENABLED` / `_TTL_SECONDS` | `True` / `21600` | Forex Factory weekly USD XML guardrail toggle & `6h` cache TTL |
+| `PRE_EVENT_ALERT_MINUTES` | `30` | `T - 30m` pre-event `PRE_EVENT_HEDGE` advisory window |
+| `WHIPSAW_LOCKOUT_BEFORE_MINUTES` / `_AFTER_MINUTES` | `15` / `15` | `[T - 15m, T + 15m]` entry lockout window around USD High releases |
+| `TWELVEDATA_API_KEY` / `_BASE_URL` | `None` / `"https://api.twelvedata.com"` | Primary spot `XAU/USD` feed (falls back to Yahoo `GC=F` when unset/throttled) |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | `None` / `"gemini-2.5-flash"` | Gemini REST API key & model (offline mock fallback when unset) |
+| `ENABLE_NEWS_GROUNDING` | `True` | Enables Step 1 `google_search` live catalyst grounding |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | `None` / `None` | Telegram Bot delivery credentials (dry-run validated when unset) |
+
+FastAPI `lifespan` (`src/ai_trading_manager/main.py`) runs `Base.metadata.create_all`, executes `_ensure_sqlite_playbook_outcome_columns()` via `PRAGMA table_info(daily_playbooks)` to add `outcome`, `realized_r`, and `graded_at` on older local SQLite files if needed, and manages `WorkflowScheduler` startup/shutdown.
+
+---
+
+## 3. Database Schema (Alembic `0001` → `0003`)
+
+Implemented in `src/ai_trading_manager/db/models/workflow.py` (`NUMERIC_MONEY = Numeric(18, 8)`):
+
+### §3.1 `daily_playbooks`
+| Column | Type | Constraints / Notes |
 | --- | --- | --- |
 | `id` | `Integer` | PK, autoincrement |
-| `name` | `String(100)` | Unique, Not Null |
-| `broker` | `String(100)` | Not Null (e.g., `Binance`, `IBKR`, `Paper`) |
-| `currency` | `String(10)` | Not Null, default `"USD"` |
-| `initial_balance` | `Numeric(18, 8)` | Not Null, `>= 0` |
-| `current_balance` | `Numeric(18, 8)` | Not Null |
-| `is_active` | `Boolean` | Not Null, default `True` |
-| `created_at` / `updated_at` | `DateTime(timezone=True)` | Not Null, UTC |
-
-### §3.2 `positions`
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `account_id` | `Integer` | FK -> `trading_accounts.id` (CASCADE), indexed |
-| `symbol` | `String(32)` | Not Null, uppercase, indexed |
-| `side` | `Enum(PositionSide)` | `LONG` \| `SHORT`, Not Null |
-| `status` | `Enum(PositionStatus)` | `OPEN` \| `CLOSED`, Not Null, default `OPEN`, indexed |
-| `quantity` | `Numeric(18, 8)` | Not Null, `> 0` |
-| `avg_entry_price` | `Numeric(18, 8)` | Not Null, `> 0` |
-| `exit_price` | `Numeric(18, 8)` | Nullable |
-| `stop_loss` | `Numeric(18, 8)` | Nullable |
-| `take_profit` | `Numeric(18, 8)` | Nullable |
-| `realized_pnl` | `Numeric(18, 8)` | Not Null, default `0` |
-| `total_fees` | `Numeric(18, 8)` | Not Null, default `0` |
-| `opened_at` | `DateTime(timezone=True)` | Not Null, UTC |
-| `closed_at` | `DateTime(timezone=True)` | Nullable, UTC |
-
-### §3.3 `trade_executions`
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `position_id` | `Integer` | FK -> `positions.id` (CASCADE), indexed |
-| `action` | `Enum(ExecutionAction)` | `ENTRY` \| `SCALE_IN` \| `PARTIAL_EXIT` \| `EXIT` |
-| `price` | `Numeric(18, 8)` | Not Null, `> 0` |
-| `quantity` | `Numeric(18, 8)` | Not Null, `> 0` |
-| `fee` | `Numeric(18, 8)` | Not Null, default `0` |
-| `executed_at` | `DateTime(timezone=True)` | Not Null, UTC |
-| `notes` | `Text` | Nullable |
-
-### §3.4 `journal_entries`
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `account_id` | `Integer` | FK -> `trading_accounts.id` (CASCADE), indexed |
-| `position_id` | `Integer` | FK -> `positions.id` (SET NULL), Nullable, indexed |
-| `symbol` | `String(32)` | Not Null, uppercase, indexed |
-| `strategy_tag` | `String(64)` | Nullable, indexed |
-| `market_regime` | `String(32)` | Nullable (e.g., `TRENDING`, `RANGING`, `VOLATILE`) |
-| `thesis` | `Text` | Not Null |
-| `review` | `Text` | Nullable |
-| `emotion` | `String(32)` | Nullable |
-| `adherence_score` | `Integer` | Nullable (`1..5`) |
-| `mistake_tags` | `JSON` | List of strings, default `[]` |
-| `created_at` / `updated_at` | `DateTime(timezone=True)` | Not Null, UTC |
-
-### §3.5 `market_pulse_snapshots` (Phase 2)
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `trading_date` | `Date` | Not Null, indexed |
+| `trading_date` | `Date` | Not Null, indexed; `UniqueConstraint("trading_date", "symbol")` |
 | `symbol` | `String(32)` | Not Null, default `"XAUUSD"`, indexed |
-| `asset_prices` | `JSON` | Decimal-serialized map (`XAUUSD`, `DXY`, `SPX`, `BTCUSD`, `USOIL`) |
-| `corr_xau_dxy` | `Numeric(18, 8)` | Not Null (`-1..1`) |
-| `corr_xau_btc` | `Numeric(18, 8)` | Not Null (`-1..1`) |
-| `corr_xau_equities` | `Numeric(18, 8)` | Not Null (`-1..1`) |
-| `anomaly_detected` | `Boolean` | Not Null, default `False` |
-| `anomaly_tags` | `JSON` | List of strings (e.g., `["GOLD_DXY_CO_RALLY"]`), default `[]` |
-| `scanned_at` | `DateTime(timezone=True)` | Not Null, UTC |
-
-### §3.6 `agent_analysis_reports` (Phase 2)
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `trading_date` | `Date` | Not Null, indexed |
-| `symbol` | `String(32)` | Not Null, default `"XAUUSD"`, indexed |
-| `agent_type` | `Enum(AgentType)` | `NEWS` \| `MACRO` \| `CHART` \| `SENTIMENT`, Not Null, indexed |
-| `summary` | `Text` | Not Null |
-| `bias` | `String(16)` | Not Null (`BULLISH` \| `BEARISH` \| `NEUTRAL`) |
-| `payload` | `JSON` | Validated agent-specific structured JSON (e.g., MACD/EMA52 levels, Price-in score) |
-| `is_deterministic` | `Boolean` | Not Null (`True` for `CHART`, `False` for LLM analysts) |
-| `created_at` | `DateTime(timezone=True)` | Not Null, UTC |
-
-### §3.7 `daily_playbooks` (Phase 2–3)
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `account_id` | `Integer` | FK -> `trading_accounts.id` (CASCADE), indexed |
-| `trading_date` | `Date` | Not Null, indexed (unique with `account_id`, `symbol`) |
-| `symbol` | `String(32)` | Not Null, default `"XAUUSD"`, indexed |
-| `status` | `Enum(PlaybookStatus)` | `DRAFT` \| `RED_TEAM_REVIEW` \| `REJECTED` \| `RISK_APPROVED` \| `WATCHING` \| `TRIGGERED` \| `REVIEWED` \| `FAILED`, Not Null, indexed |
+| `status` | `Enum(PlaybookStatus)` | `DRAFT` \| `RED_TEAM_REVIEW` \| `REJECTED` \| `RISK_APPROVED` \| `WATCHING` \| `TRIGGERED` \| `REVIEWED` \| `FAILED` |
 | `revision_round` | `Integer` | Not Null, default `1` |
 | `thesis_summary` | `Text` | Not Null |
-| `scenarios_json` | `JSON` | Structured Scenario A (Breakout), B (Pullback), C (Breakdown) & hedging branches |
-| `invalidation_level` | `Numeric(18, 8)` | Nullable until `RISK_APPROVED` |
-| `max_position_size` | `Numeric(18, 8)` | Nullable until `RISK_APPROVED` |
-| `atr_value` | `Numeric(18, 8)` | Nullable until `RISK_APPROVED` |
-| `briefing_sent_at` | `DateTime(timezone=True)` | Nullable, UTC |
-| `created_at` / `updated_at` | `DateTime(timezone=True)` | Not Null, UTC |
+| `scenarios_json` | `JSON` | List of conditional scenarios `A`, `B`, `C`, `HEDGE` |
+| `spot_price` | `Numeric(18, 8)` | Not Null |
+| `breakout_price` | `Numeric(18, 8)` | Not Null |
+| `target_price` | `Numeric(18, 8)` | Not Null |
+| `invalidation_level` | `Numeric(18, 8)` | Nullable (locked by deterministic Risk Engine) |
+| `max_position_size` | `Numeric(18, 8)` | Nullable (troy oz; converted via `oz_to_lots` in DTOs/Telegram) |
+| `atr_value` | `Numeric(18, 8)` | Nullable (`ATR(14)`) |
+| `briefing_sent_at` | `DateTime(timezone=True)` | Nullable, UTC idempotency timestamp for 08:00 briefing |
+| `outcome` | `String(16)` | Nullable, indexed (`0003_playbook_outcomes`: `WIN` \| `LOSS` \| `OPEN` \| `EXPIRED` \| `NO_TRADE`) |
+| `realized_r` | `Numeric(18, 8)` | Nullable (`0003_playbook_outcomes`, `None` for `NO_TRADE`) |
+| `graded_at` | `DateTime(timezone=True)` | Nullable (`0003_playbook_outcomes`, UTC) |
+| `created_at` / `updated_at` | `DateTime(timezone=True)` | Not Null, UTC (`TimestampMixin`) |
 
-### §3.8 `red_team_reviews` (Phase 3)
+### §3.2 `red_team_reviews`
 | Column | Type | Constraints |
 | --- | --- | --- |
 | `id` | `Integer` | PK, autoincrement |
@@ -195,214 +160,191 @@ flowchart TD
 | `revision_round` | `Integer` | Not Null |
 | `verdict` | `Enum(RedTeamVerdict)` | `APPROVED` \| `REJECTED`, Not Null |
 | `bear_case_summary` | `Text` | Not Null |
-| `flaws_found` | `JSON` | List of identified vulnerabilities/blind spots |
-| `required_hedges` | `JSON` | List of mandatory hedge/branch additions (e.g., DXY spike rule) |
-| `referenced_lesson_ids` | `JSON` | List of `lesson_learned_rules.id` referenced during audit |
+| `flaws_found` / `required_hedges` | `JSON` | `list[str]` |
+| `referenced_lesson_ids` | `JSON` | `list[int]` |
 | `created_at` | `DateTime(timezone=True)` | Not Null, UTC |
 
-### §3.9 `trigger_events` (Phase 3)
-| Column | Type | Constraints |
-| --- | --- | --- |
-| `id` | `Integer` | PK, autoincrement |
-| `playbook_id` | `Integer` | FK -> `daily_playbooks.id` (CASCADE), indexed |
-| `scenario_code` | `String(16)` | Not Null (`A` \| `B` \| `C` \| `HEDGE` \| `INVALIDATION`) |
-| `direction` | `String(16)` | Not Null (`LONG` \| `SHORT` \| `REDUCE` \| `FLAT`) |
-| `trigger_price` | `Numeric(18, 8)` | Not Null |
-| `invalidation_level` | `Numeric(18, 8)` | Not Null |
-| `max_position_size` | `Numeric(18, 8)` | Not Null |
-| `rule_matched` | `String(255)` | Not Null (deterministic rule expression that fired) |
-| `notified_at` | `DateTime(timezone=True)` | Nullable, UTC |
-| `triggered_at` | `DateTime(timezone=True)` | Not Null, UTC |
-
-### §3.10 `lesson_learned_rules` (Phase 3)
+### §3.3 `lesson_learned_rules`
 | Column | Type | Constraints |
 | --- | --- | --- |
 | `id` | `Integer` | PK, autoincrement |
 | `source_playbook_id` | `Integer` | FK -> `daily_playbooks.id` (SET NULL), Nullable, indexed |
 | `symbol` | `String(32)` | Not Null, default `"XAUUSD"`, indexed |
-| `category` | `String(32)` | Not Null (`THESIS` \| `TIMING` \| `SIZING` \| `EXECUTION` \| `MACRO`) |
-| `rule_text` | `Text` | Not Null (concise directive injected into Strategist & Red Team) |
-| `confidence_weight` | `Integer` | Not Null, default `1` (`1..5`) |
+| `category` | `String(32)` | Not Null (`THESIS` \| `TIMING` \| `SIZING` \| `EXECUTION` \| `MACRO` \| `PSYCHOLOGY`) |
+| `rule_text` | `Text` | Not Null |
+| `confidence_weight` | `Integer` | Not Null (`1..5`) |
 | `is_active` | `Boolean` | Not Null, default `True`, indexed |
 | `created_at` / `updated_at` | `DateTime(timezone=True)` | Not Null, UTC |
 
-## 4. Domain Calculation Rules (§4)
+### §3.4 `market_pulse_snapshots`
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `Integer` | PK, autoincrement |
+| `trading_date` | `Date` | Not Null, indexed |
+| `symbol` | `String(32)` | Not Null, default `"XAUUSD"`, indexed |
+| `asset_prices` | `JSON` | Map of exact `Decimal` strings (`XAUUSD`, `DXY`, `SPX`, `BTCUSD`, `USOIL`) |
+| `corr_xau_dxy` / `corr_xau_btc` / `corr_xau_equities` | `Numeric(18, 8)` | Not Null |
+| `anomaly_detected` | `Boolean` | Not Null, default `False` |
+| `anomaly_tags` | `JSON` | `list[str]` (e.g., `["GOLD_DXY_CO_RALLY"]`) |
+| `scanned_at` | `DateTime(timezone=True)` | Not Null, UTC |
 
-### §4.1 PnL & Portfolio Metrics (Phase 1)
-- **Long Realized PnL**: `(exit_price - avg_entry_price) * closed_qty - total_fees`
-- **Short Realized PnL**: `(avg_entry_price - exit_price) * closed_qty - total_fees`
-- **R-Multiple (when `stop_loss` is set)**:
-  - Risk per unit = `abs(avg_entry_price - stop_loss)`
-  - `R = realized_pnl / (risk_per_unit * total_qty)` (guard against division by zero)
-- **Win Rate**: `winning_closed_positions / total_closed_positions` (`realized_pnl > 0`).
+### §3.5 `agent_analysis_reports`
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `Integer` | PK, autoincrement |
+| `trading_date` | `Date` | Not Null, indexed |
+| `symbol` | `String(32)` | Not Null, default `"XAUUSD"`, indexed |
+| `agent_type` | `Enum(AgentType)` | `NEWS` \| `MACRO` \| `CHART` \| `SENTIMENT` \| `STRATEGIST` \| `RED_TEAM` \| `REVIEWER` |
+| `summary` / `bias` | `Text` / `String(16)` | Summary text + `BULLISH` \| `BEARISH` \| `NEUTRAL` |
+| `payload` | `JSON` | Validated Pydantic JSON payload (includes 18-TF `matrix` & `tiers` for `CHART`) |
+| `is_deterministic` | `Boolean` | `True` for `CHART`, `False` for generative nodes |
+| `created_at` | `DateTime(timezone=True)` | Not Null, UTC |
 
-### §4.2 Deterministic Quantitative, Technical & Risk Rules (Phase 2–3)
-All rules below run in deterministic Python modules (`engine/`) with **zero LLM involvement** and `Decimal` outputs:
-- **Cross-Asset Correlation & Anomaly Detection (Market Pulse)**:
-  - Compute rolling Pearson correlation over configurable window (e.g., 20-day / 24h intraday returns) for `XAU×DXY`, `XAU×BTC`, `XAU×SPX`.
-  - Flag `GOLD_DXY_CO_RALLY` when both `XAUUSD` and `DXY` exceed positive return thresholds or rolling `corr_xau_dxy > +0.35` (inverse regime break).
-- **Multi-Timeframe Technicals (Chart Agent)**:
-  - Compute indicators across configured timeframes (e.g., `15m`, `1H`, `4H`, `1D`):
-    - **MACD (12, 26, 9)**: Detect zero-line golden/death crosses (`macd_line` crossing `signal_line` near/above/below zero) and regular/hidden bullish/bearish divergences against swing highs/lows.
-    - **EMA 52**: Compute EMA 52 per timeframe as dynamic key support/resistance and trend regime anchor (`price > EMA52` bullish structure; `price < EMA52` bearish structure).
-    - **ATR (14)**: Volatility baseline for stop-loss and position sizing.
-- **Deterministic Risk Sizing (Risk Agent)**:
-  - `risk_budget = account.current_balance * risk_pct`
-  - `stop_distance = max(abs(planned_entry - invalidation_level), atr_multiplier * atr_14)`
-  - `raw_max_size = risk_budget / stop_distance` (guard against division by zero)
-  - `max_position_size = raw_max_size * correlation_haircut` (where `correlation_haircut` reduces sizing, e.g., `0.70`, if anomaly/crowding flags are active).
-  - Hard invariant: LLM agents may propose candidate levels, but `RiskAgent` deterministically computes and locks `invalidation_level` and `max_position_size`.
+### §3.6 `trigger_events` (`0002_trigger_events`)
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `Integer` | PK, autoincrement |
+| `playbook_id` | `Integer` | FK -> `daily_playbooks.id` (CASCADE), indexed |
+| `scenario_code` | `String(16)` | `A` \| `B` \| `C` \| `HEDGE` \| `INVALIDATION` \| `PRE_EVENT_HEDGE` |
+| `direction` | `String(16)` | `LONG` \| `SHORT` \| `REDUCE` \| `FLAT` |
+| `trigger_price` / `invalidation_level` / `max_position_size` | `Numeric(18, 8)` | Not Null |
+| `rule_matched` | `String(255)` | Not Null |
+| `notified_at` / `triggered_at` | `DateTime(timezone=True)` | `triggered_at` Not Null UTC |
 
-## 5. API Surface (§5)
+---
 
-### §5.1 Phase 1 Core Endpoints
-- `GET /health` — App & DB health check
-- `POST /api/v1/accounts`, `GET /api/v1/accounts`, `GET /api/v1/accounts/{id}`
-- `POST /api/v1/positions`, `GET /api/v1/positions`, `GET /api/v1/positions/{id}`, `PATCH /api/v1/positions/{id}`, `POST /api/v1/positions/{id}/close`
-- `POST /api/v1/positions/{id}/executions`, `GET /api/v1/positions/{id}/executions`
-- `POST /api/v1/journal`, `GET /api/v1/journal`, `PATCH /api/v1/journal/{id}`, `DELETE /api/v1/journal/{id}`
-- `GET /api/v1/accounts/{id}/summary` — Portfolio & journal summary metrics
+## 4. Deterministic Engines & Multi-Agent Rules
 
-### §5.2 Phase 2–3 Multi-Agent Workflow Endpoints
-- `GET /api/v1/playbooks`, `GET /api/v1/playbooks/{id}`, `POST /api/v1/playbooks/run` (manual trigger for testing/ops)
-- `GET /api/v1/playbooks/{id}/reviews` — Red Team audit history & rejection rounds
-- `GET /api/v1/playbooks/{id}/triggers` — Triggered 24/7 rule events
-- `GET /api/v1/market-pulse/latest` — Latest cross-asset correlation & anomaly snapshot
-- `GET /api/v1/lessons`, `PATCH /api/v1/lessons/{id}` (enable/disable or tune confidence weight)
+### §4.1 3-Base-Feed → 18-Timeframe Resampling Matrix (`engine/indicators.py`)
+External JSON floats/strings are converted immediately into `Decimal` in `services/market_feed.py`. Three Twelve Data spot `XAU/USD` feeds (with Yahoo Finance `GC=F` fallback) resample deterministically into 18 canonical timeframes grouped into 4 resonance tiers:
 
-## 6. Daily Playbook State Machine & Structured Agent Contracts (§6)
+| Resonance Tier | Base Feed (`outputsize`) | Resampled Timeframes |
+| --- | --- | --- |
+| **Macro Bias** (`MACRO_BIAS`) | `1day` (`500`) | `1w` (Mon–Fri calendar week), `8d`, `5d`, `4d`, `3d`, `2d`, `1d` |
+| **Intraday Swing** (`INTRADAY_SWING`) | `1h` (`720`) | `12hr`, `8hr`, `6hr`, `4hr`, `3hr`, `2hr` |
+| **Transition** (`TRANSITION`) | `1h` / `15min` | `1hr`, `90m` |
+| **Execution Trigger** (`EXECUTION_TRIGGER`) | `15min` (`450`) | `45m`, `30m`, `15m` |
+
+Each timeframe computes exact `Decimal` `EMA 52` (`ema_52_bias`: `SUPPORT` / `RESISTANCE` / `AT_LEVEL`), `MACD (12, 26, 9)` (histogram, zero-line cross, swing divergence), and Wilder `ATR (14)`. Live 24/7 polling calls `fetch_spot_and_dxy()` (`GET /price?symbol=XAU/USD`, 1 credit/poll).
+
+### §4.2 Deterministic Risk Engine & MT5 Lot Conversion (`engine/risk_engine.py`)
+- `risk_budget_usd = account_balance * risk_pct` (`2dp`)
+- `stop_distance = max(abs(planned_entry - candidate_invalidation), atr_14 * atr_multiplier)`
+- `max_position_size = (risk_budget_usd / stop_distance * correlation_haircut * event_risk_haircut)` (`ROUND_DOWN` to `0.0001` oz)
+- `oz_to_lots(oz) = max((oz / 100).quantize("0.01", ROUND_DOWN), "0.01")` when `oz > 0`, else `"0.00"` (`1.00 Lot = 100 oz`).
+
+### §4.3 Forex Factory Calendar Guardrails (`services/economic_calendar.py`)
+- Parses `ff_calendar_thisweek.xml` into UTC and `Asia/Kuala_Lumpur` (`MYT`) `EconomicEvent` DTOs with a `6h` TTL memory cache and empty-list safe degradation.
+- Active `USD High` release today sets `event_risk_haircut = Decimal("0.50")` (`50% Size Cap`) on `RiskCalibrationInput`, injects an explicit warning banner into Telegram briefings, enables `T - 30m` `PRE_EVENT_HEDGE` advisory alerts, and blocks new `Scenario A` / `B` entries inside `[T - 15m, T + 15m]` while keeping `Scenario C` Hard Stop Loss active.
+
+### §4.4 Two-Step Gemini Search Grounding (`agents/llm_client.py`)
+1. **Step 1 (`generate_grounded_news_digest`)**: Calls Gemini REST with `tools=[{"google_search": {}}]` and plain-text output (required because Gemini rejects combining `google_search` with `responseSchema`).
+2. **Step 2 (`generate_structured`)**: Passes the live catalyst digest and upcoming USD calendar into Pydantic v2 `responseSchema` (`application/json`) prompts for `News`, `Macro`, `Sentiment`, `Strategist`, `RedTeam`, and `Reviewer`, automatically falling back to deterministic mock factories if offline.
+
+### §4.5 Anti-Spam 24/7 Trigger Engine (`engine/trigger_engine.py`)
+- **Evaluation Priority**: `Scenario C` (`price <= invalidation_level`) > `Scenario A` (`>= breakout_price`) > `Scenario B` (`pullback_low <= price <= pullback_high`) > `HEDGE` (`dxy_price > dxy_hedge_threshold`) > `PRE_EVENT_HEDGE`.
+- **Single-Fire Deduplication**: Any `scenario_code` already persisted in `trigger_events` for the active `playbook_id` is skipped (`suppressed_codes`), preventing repeat alerts while price hovers past a level.
+- **Weekend Closure Silence**: Returns `silent=True` automatically during `Saturday 05:00 MYT` – `Monday 05:59 MYT`.
+
+### §4.6 Automated `04:43 MYT` Outcome Grader (`engine/outcome_grader.py`)
+- Triggered automatically by `WorkflowScheduler.run_review_job` (`04:43 MYT`), `POST /api/v1/agents/run-review`, and lazily for ungraded past playbooks in `GET /api/v1/analytics/performance`:
+  - Finds earliest `Scenario A` / `B` `TriggerEvent`; if none → `NO_TRADE` (`realized_r=None`, excluded from win-rate denominator).
+  - Evaluates chronological post-trigger `15m` / `1h` bars up to `cutoff_utc` using a conservative same-bar tie-breaker (`bar.low <= sl` checked before `bar.high >= tp1` on each bar):
+    - Reaches `TP2` before `SL` → `WIN` (`tp2_r`)
+    - Reaches `TP1` then later drops to `SL` → `WIN` (`tp1_r`)
+    - Breaches `SL` before `TP1` → `LOSS` (`-1.00`)
+    - Neither hit by `04:43 MYT` cutoff → `EXPIRED` (mark-to-market `R` clamped `>= -1.00`, or `OPEN` `0.00` during backfill without OHLC).
+  - Aggregates `winRate` (`1dp`), `netR` (`2dp`), `avgWinR` (`2dp`), `guardrailSaves` (count of `RedTeamReview.REJECTED` + `HEDGE`/`PRE_EVENT_HEDGE`/`C` trigger events), and chronological `equityCurve`.
+
+---
+
+## 5. Shipped REST API Surface (`api/v1/dashboard.py` & `main.py`)
+
+| Method & Path | Response DTO | Description |
+| --- | --- | --- |
+| `GET /health` | `HealthResponse` | API + async DB connectivity check |
+| `GET /api/v1/engine/metrics` | `EngineMetricsResponse` | Spot price, risk budget, MT5 `Lots`/`oz`, `ATR`, cross-assets, `1H`/`4H`/`Daily` summary |
+| `POST /api/v1/engine/refresh` | `EngineRefreshResponse` | Fetches 3 base feeds + cross-assets, computes 18-TF matrix + risk, updates DB |
+| `GET /api/v1/playbooks/today` | `PlaybookTodayResponse` | Active playbook, `priceLadder` (`stopLoss`, `pullbackLow/High`, `spot`, `breakout`, `tp1`, `tp2`), `highImpactEvents`, scenarios, and per-node JSON payloads |
+| `POST /api/v1/bot/notify` | `BotNotifyResponse` | Formats and dispatches Today's Playbook briefing via Telegram HTML |
+| `GET /api/v1/lessons` | `list[LessonRuleResponse]` | Active post-mortem `LessonLearnedRule` rows |
+| `POST /api/v1/triggers/evaluate` | `TriggerEvaluateResponse` | Runs deterministic 24/7 Trigger Engine against live spot + DXY |
+| `GET /api/v1/playbooks/{id}/triggers` | `list[TriggerEventDTO]` | Persisted trigger history for a playbook |
+| `GET /api/v1/playbooks/{id}/reviews` | `list[RedTeamReviewDTO]` | Adversarial Red Team audit rounds for a playbook |
+| `POST /api/v1/agents/run-premarket` | `PremarketRunResponse` | Runs full pre-market pipeline (Engine → Two-Step Analysts → Red Team Loop → Risk Lock) |
+| `POST /api/v1/agents/run-review` | `DailyReviewResponse` | Grades outcome (`outcome`, `realized_r`), runs Reviewer, persists new lessons |
+| `GET /api/v1/scheduler/status` | `SchedulerStatusResponse` | Scheduler state, `poll_interval_seconds`, `next_run_label`, `last_poll_display` |
+| `GET /api/v1/analytics/performance` | `PerformanceSummaryResponse` | Backfills historical grades and returns KPIs + `equityCurve` |
+
+---
+
+## 6. Playbook State Machine, Telegram HTML Contract & Frontend Map
 
 ### §6.1 Daily Playbook State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT : Strategist synthesizes reports + active lessons
+    [*] --> DRAFT : Strategist synthesizes reports and lessons
     DRAFT --> RED_TEAM_REVIEW : Submit for adversarial audit
 
-    RED_TEAM_REVIEW --> REJECTED : Red Team finds logic/hedge flaw
-    REJECTED --> DRAFT : Strategist rewrites & appends hedge (round < max_rounds)
-    REJECTED --> FAILED : Exceeds max_rounds (escalate alert)
+    RED_TEAM_REVIEW --> REJECTED : Red Team finds flaw or missing hedge
+    REJECTED --> DRAFT : Strategist rewrites with hedge
+    REJECTED --> FAILED : Reached MAX_RED_TEAM_ROUNDS
 
-    RED_TEAM_REVIEW --> RISK_APPROVED : Red Team approves + Risk Agent locks limits
-    RISK_APPROVED --> WATCHING : 08:00 Telegram Morning Briefing dispatched
+    RED_TEAM_REVIEW --> RISK_APPROVED : Red Team approves and RiskEngine locks limits
+    RISK_APPROVED --> WATCHING : Morning Telegram HTML briefing ready or sent
 
-    WATCHING --> TRIGGERED : 24/7 Trigger Engine hits Scenario A/B/C or Risk rule
-    TRIGGERED --> WATCHING : Partial/hedge trigger (playbook still active)
-    TRIGGERED --> REVIEWED : Next-day Reviewer audits & updates Lessons DB
-    WATCHING --> REVIEWED : No scenario triggered; Reviewer logs EOD audit
+    WATCHING --> TRIGGERED : 24/7 TriggerWatcher matches rule
+    TRIGGERED --> WATCHING : Trigger logged with single-fire dedup
+    TRIGGERED --> REVIEWED : 04:43 Reviewer grades WIN/LOSS/EXPIRED
+    WATCHING --> REVIEWED : 04:43 Reviewer grades NO_TRADE
 
     REVIEWED --> [*]
     FAILED --> [*]
 ```
 
-### §6.2 Core Structured JSON Contracts (Pydantic v2 DTOs)
+### §6.2 Telegram HTML Tap-to-Copy Mobile Execution Format (`bot/notifier.py`)
+`TelegramNotifier.send_message()` uses `"parse_mode": "HTML"` and `html.escape(..., quote=False)`. Every actionable number is isolated inside standalone `<code>...</code>` tags ordered to match mobile MT5 order entry (`Volume` → `Price` → `Stop Loss` → `TP1` → `TP2`) so single-tapping any pill copies the exact clean value without units.
 
-All deterministic engine outputs and generative agent outputs must use strictly typed Pydantic v2 models (`mypy --strict` compliant, `Decimal` for all prices/levels/sizes, zero untyped `dict[str, Any]` across boundaries):
+### §6.3 Frontend Component Map (`frontend/src/`)
+- [`App.tsx`](frontend/src/App.tsx) & [`useTradingDashboard.ts`](frontend/src/hooks/useTradingDashboard.ts): Coordinates `Command` vs. `Analytics & Review` workspace modes and parallel API hydration (`/playbooks/today`, `/engine/metrics`, `/scheduler/status`, `/lessons`, `/triggers`, `/reviews`, `/analytics/performance`).
+- [`HeaderBar.tsx`](frontend/src/components/HeaderBar.tsx) & [`lib/marketBias.ts`](frontend/src/lib/marketBias.ts): Single-row fixed top bar with `▲ BULLISH BIAS` / `▼ BEARISH BIAS` / `◆ NEUTRAL` directional badge, aligned across modes.
+- [`HorizontalPipeline.tsx`](frontend/src/components/HorizontalPipeline.tsx) & [`CompactStatusBar.tsx`](frontend/src/components/CompactStatusBar.tsx): Resizable (`140px`–`360px` `localStorage`) 6-node horizontal pipeline canvas and collapsed directional ribbon (`18-TF: BEAR/BULL (n/18)`, `News: BEAR/BULL`) with single `Hide / Show Pipeline` control.
+- [`JsonInspectorDrawer.tsx`](frontend/src/components/JsonInspectorDrawer.tsx): Right-side slide-over drawer (`480px`, `max-width: 92vw`, `Escape`/`X` close) with `[Matrix Table]` and `[Raw JSON]` tabs.
+- [`PlaybookWorkspace.tsx`](frontend/src/components/PlaybookWorkspace.tsx) & [`PriceLadder.tsx`](frontend/src/components/PriceLadder.tsx): Dual-column playbook layout with regime bias subtitle (`Bias: Bearish (4H Below EMA52)` / `Bullish (4H Above EMA52)`), 4-tier staggered collision-free ladder, `USD Calendar Guardrail` table, and `Copy MT5` tickets.
+- [`AnalyticsReviewView.tsx`](frontend/src/components/AnalyticsReviewView.tsx) & [`PerformanceStrip.tsx`](frontend/src/components/PerformanceStrip.tsx): 4 KPI cards (`Signal Win Rate` SVG gauge, `Cumulative Net R`, `Avg Realized R:R`, `Guardrail Saves`), hoverable SVG `Cumulative Net R Curve` (`[Live DB | Sample Preview]`), 18-TF Resonance Heatmap, and paginated Audit & Trigger logs (`Show More (+N)` / `Show Less`).
 
-```python
-# Conceptual schema contracts in src/ai_trading_manager/schemas/workflow.py
+---
 
+## 7. Exact Repository Layout (`v1.0`)
 
-class MarketPulseOutput(BaseModel):
-    trading_date: date
-    symbol: str = "XAUUSD"
-    asset_prices: dict[str, Decimal]  # XAUUSD, DXY, SPX, BTCUSD, USOIL
-    corr_xau_dxy: Decimal
-    corr_xau_btc: Decimal
-    corr_xau_equities: Decimal
-    anomaly_detected: bool
-    anomaly_tags: list[str]  # e.g., ["GOLD_DXY_CO_RALLY"]
-
-
-class ChartTechnicalsOutput(BaseModel):
-    symbol: str = "XAUUSD"
-    timeframes: list[str]  # e.g., ["15m", "1H", "4H", "1D"]
-    macd_zero_line_signals: list[str]  # golden/death cross & divergences
-    ema52_levels: dict[str, Decimal]  # timeframe -> EMA 52 price level
-    key_support: list[Decimal]
-    key_resistance: list[Decimal]
-    atr_14: Decimal
-
-
-class AnalystReportOutput(BaseModel):
-    agent_type: Literal["NEWS", "MACRO", "CHART", "SENTIMENT"]
-    summary: str
-    bias: Literal["BULLISH", "BEARISH", "NEUTRAL"]
-    catalysts: list[str] = []
-    price_in_score: int | None = None  # 1..100 for SENTIMENT crowding risk
-    is_deterministic: bool
-
-
-class ScenarioBranch(BaseModel):
-    code: Literal["A", "B", "C", "HEDGE"]
-    name: str  # e.g., "Breakout", "Pullback", "Breakdown"
-    condition_expr: str  # Machine-evaluable rule, e.g., "XAUUSD >= 2745.00"
-    action: Literal["LONG", "SHORT", "WAIT_CONFIRM", "REDUCE", "FLAT"]
-    trigger_price: Decimal
-    confirmation_note: str
-    hedge_rule: str | None = None  # e.g., "If DXY > 105.20 -> reduce size 50%"
-
-
-class DailyPlaybookDraft(BaseModel):
-    trading_date: date
-    symbol: str = "XAUUSD"
-    thesis_summary: str
-    scenarios: list[ScenarioBranch]  # Must include A, B, and C
-    candidate_invalidation: Decimal
-    applied_lesson_ids: list[int]
-
-
-class RedTeamAuditOutput(BaseModel):
-    verdict: Literal["APPROVED", "REJECTED"]
-    bear_case_summary: str
-    flaws_found: list[str]
-    required_hedges: list[str]
-    referenced_lesson_ids: list[int]
-
-
-class RiskCalibrationOutput(BaseModel):
-    invalidation_level: Decimal  # Deterministic hard stop / invalidation
-    max_position_size: Decimal  # Deterministic cap in symbol units
-    atr_value: Decimal
-    correlation_haircut: Decimal  # 0 < haircut <= 1
-
-
-class TriggerAlertPayload(BaseModel):
-    playbook_id: int
-    scenario_code: Literal["A", "B", "C", "HEDGE", "INVALIDATION"]
-    direction: Literal["LONG", "SHORT", "REDUCE", "FLAT"]
-    trigger_price: Decimal
-    invalidation_level: Decimal
-    max_position_size: Decimal
-    rule_matched: str
-
-
-class LessonCandidate(BaseModel):
-    category: Literal["THESIS", "TIMING", "SIZING", "EXECUTION", "MACRO"]
-    rule_text: str
-    confidence_weight: int = Field(default=1, ge=1, le=5)
-
-
-class ReviewerPostMortemOutput(BaseModel):
-    thesis_accuracy_score: int = Field(ge=1, le=5)
-    timing_assessment: str
-    sizing_assessment: str
-    execution_deviation: str
-    new_lessons: list[LessonCandidate]
+```text
+src/ai_trading_manager/
+  core/config.py                  # pydantic-settings BaseSettings (.env driven)
+  db/
+    base.py, session.py           # Async SQLAlchemy engine, TimestampMixin, Base
+    models/enums.py, workflow.py  # 6 ORM models + PlaybookStatus/PlaybookOutcome enums
+    repositories/workflow_repo.py # Async persistence, grading, guardrail & analytics queries
+  engine/                         # ZERO LLM, pure decimal.Decimal math only
+    correlations.py               # Cross-asset Pearson correlations & co-rally anomalies
+    indicators.py                 # 3-base-feed -> 18-TF resampling, 4 tiers, EMA52, MACD, ATR14
+    risk_engine.py                # ATR stop floor, event/corr haircuts, MT5 oz_to_lots
+    trigger_engine.py             # Single-fire dedup, weekend silence, T-30m / whipsaw lockout
+    outcome_grader.py             # 04:43 intraday outcome grading & Net R curve aggregation
+  agents/                         # Two-step Gemini grounding + structured JSON outputs
+    llm_client.py                 # generate_grounded_news_digest + generate_structured
+    news_agent.py, macro_agent.py, sentiment_agent.py
+    strategist_agent.py, red_team_agent.py, reviewer_agent.py
+    orchestrator.py, scheduler.py # 24h loop & FastAPI lifespan asyncio scheduler
+  services/
+    market_feed.py                # Twelve Data XAU/USD primary + Yahoo Finance v8 fallback
+    economic_calendar.py          # Forex Factory weekly USD XML adapter (6h TTL, MYT)
+    dashboard_service.py          # Playbook, metrics, refresh, trigger eval, backfill analytics
+  bot/notifier.py                 # Async Telegram HTML Tap-to-Copy formatter & httpx client
+  api/v1/dashboard.py             # 12 REST /api/v1/* endpoints
+  schemas/                        # Pydantic v2 DTOs (agents, calendar, dashboard, market, scheduler, trigger)
+  main.py                         # FastAPI app factory, CORS, lifespan & SQLite backfill check
+alembic/versions/                 # 0001_initial_workflow_schema -> 0002_trigger_events -> 0003_playbook_outcomes
+frontend/src/                     # Vite + React + Tailwind CSS dual-view workstation
+tests/                            # Offline pytest suite (in-memory SQLite + httpx.MockTransport)
 ```
-
-## 7. Module Layout & Dependency Boundaries (§7 — Phase 2+)
-
-To preserve strict Phase 1 layering (`api -> services -> repositories -> models`) and prevent circular imports:
-
-- `src/ai_trading_manager/engine/`: Pure deterministic quantitative & rule modules (**zero LLM calls, zero ORM/DB imports**, `Decimal` math only; depends solely on `schemas/` and stdlib):
-  - `market_pulse.py`: Cross-asset data fetch adapter, rolling correlations, and anomaly detector.
-  - `chart_indicators.py`: Multi-timeframe MACD (zero-line cross/divergence), EMA 52, and ATR calculations.
-  - `risk_engine.py`: Account budget, ATR, and correlation-adjusted sizing + hard invalidation lock.
-  - `trigger_engine.py`: 24/7 silent price watcher evaluating `WATCHING` playbook Scenario A/B/C rules with cooldown/deduplication.
-- `src/ai_trading_manager/agents/`: Generative AI reasoning nodes behind a provider-agnostic async structured-JSON LLM client (`llm_client.py`):
-  - `news_agent.py`, `macro_agent.py`, `sentiment_agent.py`
-  - `strategist_agent.py`, `red_team_agent.py`, `reviewer_agent.py`
-  - `orchestrator.py`: Playbook state machine coordinator calling `engine/` for deterministic math, `services/` for Phase 1 account/position/journal state, and `db/repositories/workflow_repo.py` for persistence.
-  - `scheduler.py`: Async cron/window scheduler driving the 24-hour timeline.
-- `src/ai_trading_manager/bot/`: Async Telegram Bot command handlers (`/positions`, `/journal`, `/summary`) and notification dispatchers (08:00 Morning Briefing & real-time Trigger Trade Alerts) calling `services/` directly (never raw SQL or ORM models).
