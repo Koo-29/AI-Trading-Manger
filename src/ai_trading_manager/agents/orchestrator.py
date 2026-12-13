@@ -37,6 +37,10 @@ from ai_trading_manager.schemas.agents import (
     RedTeamAuditOutput,
     StrategistPlaybookOutput,
 )
+from ai_trading_manager.services.economic_calendar import (
+    EconomicCalendarClient,
+    format_events_for_prompt,
+)
 from ai_trading_manager.services.market_feed import MarketFeedClient, build_fallback_bundle
 
 ZERO = Decimal("0")
@@ -157,6 +161,7 @@ class AgentOrchestrator:
         llm_client: GeminiStructuredClient | None = None,
         feed_client: MarketFeedClient | None = None,
         notifier: TelegramNotifier | None = None,
+        calendar_client: EconomicCalendarClient | None = None,
     ) -> None:
         self._repo = WorkflowRepository(session)
         self._settings = settings or get_settings()
@@ -169,6 +174,7 @@ class AgentOrchestrator:
             bot_token=self._settings.telegram_bot_token,
             chat_id=self._settings.telegram_chat_id,
         )
+        self._calendar = calendar_client or EconomicCalendarClient(settings=self._settings)
 
     async def run_premarket_pipeline(
         self,
@@ -195,6 +201,10 @@ class AgentOrchestrator:
             bars_15m=bundle.gold_15m_bars,
         )
         spot_price = pulse.asset_prices.get("XAUUSD", chart.timeframes["4H"].latest_close)
+        today_events = await self._calendar.fetch_today_usd_events()
+        high_impact_events = [event for event in today_events if event.impact == "High"]
+        event_haircut = Decimal("0.50") if high_impact_events else Decimal("1.00")
+
         risk = calculate_risk_calibration(
             RiskCalibrationInput(
                 account_balance=self._settings.default_account_balance,
@@ -204,6 +214,7 @@ class AgentOrchestrator:
                 atr_14=chart.primary_atr_14,
                 atr_multiplier=self._settings.default_atr_multiplier,
                 correlation_haircut=pulse.correlation_haircut,
+                event_risk_haircut=event_haircut,
             )
         )
         us30y_yield = pulse.asset_prices.get("US30Y")
@@ -220,14 +231,37 @@ class AgentOrchestrator:
         await self._repo.clear_red_team_reviews(playbook.id)
 
         active_lessons = await self._repo.list_active_lessons("XAUUSD")
+        live_news_digest: str | None = None
+        if (
+            self._settings.enable_news_grounding
+            and self._llm.mode == "gemini"
+            and request.use_live_feed
+        ):
+            calendar_ctx = format_events_for_prompt(today_events) if today_events else ""
+            live_news_digest = await self._llm.generate_grounded_news_digest(
+                trading_date=today_utc.isoformat(),
+                spot_price=format_decimal_4(spot_price),
+                calendar_context=calendar_ctx,
+            )
 
         (
             (news_out, news_mode),
             (macro_out, macro_mode),
             (sentiment_out, sent_mode),
         ) = await asyncio.gather(
-            run_news_agent(self._llm, pulse),
-            run_macro_agent(self._llm, pulse, us30y_yield=us30y_yield),
+            run_news_agent(
+                self._llm,
+                pulse,
+                live_news_digest=live_news_digest,
+                economic_events=today_events,
+            ),
+            run_macro_agent(
+                self._llm,
+                pulse,
+                us30y_yield=us30y_yield,
+                live_news_digest=live_news_digest,
+                economic_events=today_events,
+            ),
             run_sentiment_agent(self._llm, pulse, chart),
         )
 
@@ -301,6 +335,8 @@ class AgentOrchestrator:
                 active_lessons=active_lessons,
                 red_team_feedback=red_team_feedback,
                 revision_round=round_num,
+                live_news_digest=live_news_digest,
+                economic_events=today_events,
             )
             final_draft = draft
             final_mode = strat_mode
@@ -401,6 +437,7 @@ class AgentOrchestrator:
                 pullback_low=format_decimal_4(chart.pullback_low),
                 pullback_high=format_decimal_4(chart.pullback_high),
                 dxy_hedge_threshold=format_decimal_4(self._settings.default_dxy_hedge_threshold),
+                high_impact_events=high_impact_events,
             )
             tg_res = await self._notifier.send_message(msg)
             telegram_dispatched = tg_res.dispatched

@@ -1,5 +1,6 @@
 """Async Telegram Bot notification formatter and dispatcher (Bot API via httpx)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
@@ -13,6 +14,7 @@ from ai_trading_manager.engine.risk_engine import (
     format_lots,
     format_oz_2,
 )
+from ai_trading_manager.schemas.calendar import EconomicEvent
 from ai_trading_manager.schemas.trigger import TriggerMatch
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
@@ -65,6 +67,7 @@ def format_playbook_briefing_message(
     pullback_low: str | None = None,
     pullback_high: str | None = None,
     dxy_hedge_threshold: str = "105.2000",
+    high_impact_events: Sequence[EconomicEvent] | None = None,
 ) -> str:
     """Format Today's Playbook summary as an actionable MT4/MT5 Telegram ticket."""
     oz_dec = _safe_decimal(max_position_size)
@@ -75,10 +78,22 @@ def format_playbook_briefing_message(
     half_lots = format_lots(half_oz)
     half_oz_2 = format_oz_2(half_oz)
 
-    lines = [
-        f"*AI Trading Manager · {symbol} Playbook #{playbook_id}*",
-        f"Status: `{status}`",
-    ]
+    lines: list[str] = []
+    if high_impact_events:
+        lines.append("⚠️ *USD HIGH-IMPACT EVENT TODAY — 50% SIZE CAP ACTIVE*")
+        for event in high_impact_events:
+            myt_time = event.scheduled_at_myt.strftime("%H:%M MYT")
+            fc = event.forecast or "N/A"
+            prev = event.previous or "N/A"
+            lines.append(f"• `{myt_time}` · {event.title} (`Forecast: {fc}`, `Prev: {prev}`)")
+        lines.append("")
+
+    lines.extend(
+        [
+            f"*AI Trading Manager · {symbol} Playbook #{playbook_id}*",
+            f"Status: `{status}`",
+        ]
+    )
     if spot_price is not None:
         lines.append(f"Spot: `{spot_price}`")
 
@@ -127,16 +142,24 @@ def format_trigger_alert_message(symbol: str, match: TriggerMatch) -> str:
     oz_2 = format_oz_2(match.max_position_size)
     size_label = "Target Cap" if match.direction in {"REDUCE", "FLAT"} else "Max Size"
 
-    return "\n".join(
-        [
-            f"🚨 *Trigger Alert · {symbol}* (`Scenario {match.scenario_code}`)",
-            f"Action: *{mt5_direction}*",
-            f"Trigger Price: `{match.trigger_price:.4f}`",
-            f"Stop Loss (硬止损): `{match.invalidation_level:.4f}`",
-            f"{size_label}: `{lots_str} Lots ({oz_2} oz)`",
-            f"Rule: `{match.rule_matched}`",
-        ]
-    )
+    if match.scenario_code == "PRE_EVENT_HEDGE":
+        header = f"⏰ *Pre-Event Risk Alert · {symbol}* (`PRE_EVENT_HEDGE`)"
+    else:
+        header = f"🚨 *Trigger Alert · {symbol}* (`Scenario {match.scenario_code}`)"
+
+    lines = [
+        header,
+        f"Action: *{mt5_direction}*",
+        f"Spot Price: `{match.trigger_price:.4f}`"
+        if match.scenario_code == "PRE_EVENT_HEDGE"
+        else f"Trigger Price: `{match.trigger_price:.4f}`",
+        f"Stop Loss (硬止损): `{match.invalidation_level:.4f}`",
+        f"{size_label}: `{lots_str} Lots ({oz_2} oz)`",
+        f"Rule: `{match.rule_matched}`",
+    ]
+    if match.scenario_code == "PRE_EVENT_HEDGE":
+        lines.append("⚠️ Tighten Stop Loss or cut exposure 50% ahead of USD High-Impact release.")
+    return "\n".join(lines)
 
 
 class TelegramNotifier:

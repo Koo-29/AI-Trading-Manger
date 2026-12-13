@@ -33,6 +33,7 @@ from ai_trading_manager.engine.risk_engine import (
 )
 from ai_trading_manager.engine.trigger_engine import evaluate_trigger_rules
 from ai_trading_manager.schemas.agents import RedTeamReviewDTO
+from ai_trading_manager.schemas.calendar import EconomicEvent
 from ai_trading_manager.schemas.dashboard import (
     AnomalyAlertDTO,
     BotNotifyRequest,
@@ -54,6 +55,7 @@ from ai_trading_manager.schemas.trigger import (
     TriggerEvaluationInput,
     TriggerEventDTO,
 )
+from ai_trading_manager.services.economic_calendar import EconomicCalendarClient
 from ai_trading_manager.services.market_feed import MarketFeedClient
 
 
@@ -69,9 +71,25 @@ def _change_direction(change_str: str) -> Literal["up", "down", "flat"]:
 class DashboardService:
     """Service bridging WorkflowRepository and deterministic engine calculations."""
 
-    def __init__(self, session: AsyncSession, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        settings: Settings | None = None,
+        calendar_client: EconomicCalendarClient | None = None,
+    ) -> None:
         self._repo = WorkflowRepository(session)
         self._settings = settings or get_settings()
+        self._calendar = calendar_client or EconomicCalendarClient(settings=self._settings)
+
+    async def _today_high_impact_events(
+        self,
+        now_utc: datetime | None = None,
+    ) -> list[EconomicEvent]:
+        """Return today's USD High-impact releases in Asia/Kuala_Lumpur (UTC+8)."""
+        return await self._calendar.fetch_today_usd_events(
+            now_utc=now_utc,
+            high_impact_only=True,
+        )
 
     def _compute_baseline_risk(
         self,
@@ -79,6 +97,7 @@ class DashboardService:
         candidate_invalidation: Decimal = Decimal("2718.5000"),
         atr_14: Decimal = Decimal("18.4500"),
         correlation_haircut: Decimal = Decimal("1.0000"),
+        event_risk_haircut: Decimal = Decimal("1.0000"),
     ) -> RiskCalibrationResult:
         """Compute authoritative Decimal risk calibration via engine/risk_engine.py."""
         return calculate_risk_calibration(
@@ -90,15 +109,17 @@ class DashboardService:
                 atr_14=atr_14,
                 atr_multiplier=self._settings.default_atr_multiplier,
                 correlation_haircut=correlation_haircut,
+                event_risk_haircut=event_risk_haircut,
             )
         )
 
     async def _ensure_playbook(
         self,
         chart_report: AgentAnalysisReport | None = None,
+        event_risk_haircut: Decimal = Decimal("1.0000"),
     ) -> tuple[DailyPlaybook, RiskCalibrationResult]:
         """Load latest playbook or deterministically seed today's baseline playbook."""
-        baseline_risk = self._compute_baseline_risk()
+        baseline_risk = self._compute_baseline_risk(event_risk_haircut=event_risk_haircut)
         today_utc = datetime.now(UTC).date()
         playbook = await self._repo.seed_default_session_if_empty(
             trading_date=today_utc,
@@ -115,6 +136,7 @@ class DashboardService:
             candidate_invalidation=playbook.invalidation_level or Decimal("2718.5000"),
             atr_14=playbook.atr_value or Decimal("18.4500"),
             correlation_haircut=haircut,
+            event_risk_haircut=event_risk_haircut,
         )
         return playbook, risk
 
@@ -138,12 +160,15 @@ class DashboardService:
             bars_15m=bundle.gold_15m_bars,
         )
 
+        today_high_events = await self._today_high_impact_events()
+        event_haircut = Decimal("0.50") if today_high_events else Decimal("1.00")
         spot_price = pulse.asset_prices.get("XAUUSD", chart.timeframes["4H"].latest_close)
         risk = self._compute_baseline_risk(
             spot_price=spot_price,
             candidate_invalidation=chart.candidate_invalidation,
             atr_14=chart.primary_atr_14,
             correlation_haircut=pulse.correlation_haircut,
+            event_risk_haircut=event_haircut,
         )
         us30y_yield = pulse.asset_prices.get("US30Y")
 
@@ -251,7 +276,12 @@ class DashboardService:
     async def get_engine_metrics(self) -> EngineMetricsResponse:
         """Build GET /api/v1/engine/metrics with exact Decimal strings."""
         chart_report = await self._repo.get_latest_chart_report("XAUUSD")
-        playbook, risk = await self._ensure_playbook(chart_report=chart_report)
+        today_high_events = await self._today_high_impact_events()
+        event_haircut = Decimal("0.50") if today_high_events else Decimal("1.00")
+        playbook, risk = await self._ensure_playbook(
+            chart_report=chart_report,
+            event_risk_haircut=event_haircut,
+        )
         pulse: MarketPulseSnapshot | None = await self._repo.get_latest_market_pulse(
             playbook.symbol
         )
@@ -295,7 +325,12 @@ class DashboardService:
     async def get_playbook_today(self) -> PlaybookTodayResponse:
         """Build GET /api/v1/playbooks/today with persisted DB state and Decimal risk lock."""
         chart_report = await self._repo.get_latest_chart_report("XAUUSD")
-        playbook, risk = await self._ensure_playbook(chart_report=chart_report)
+        today_high_events = await self._today_high_impact_events()
+        event_haircut = Decimal("0.50") if today_high_events else Decimal("1.00")
+        playbook, risk = await self._ensure_playbook(
+            chart_report=chart_report,
+            event_risk_haircut=event_haircut,
+        )
         pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
         lessons = await self._repo.list_active_lessons(playbook.symbol)
         trigger_events = await self._repo.list_trigger_events(playbook.id)
@@ -495,6 +530,8 @@ class DashboardService:
                 "atr_14": format_decimal_4(risk.atr_14),
                 "stop_distance": format_decimal_4(risk.stop_distance),
                 "correlation_haircut": format_decimal_4(risk.correlation_haircut),
+                "event_risk_haircut": format_decimal_4(risk.event_risk_haircut),
+                "high_impact_events": [e.model_dump(mode="json") for e in today_high_events],
                 "invalidation_level": inv_str,
                 "max_position_size": max_size_str,
                 "max_position_size_lots": max_lots_str,
@@ -576,6 +613,7 @@ class DashboardService:
             ),
             max_position_size_oz=max_size_str,
             max_position_size_lots=max_lots_str,
+            high_impact_events=today_high_events,
             scenarios=scenarios,
             node_payloads=node_payloads,
         )
@@ -623,6 +661,7 @@ class DashboardService:
         """Format and dispatch Today's Playbook alert via TelegramNotifier."""
         playbook = await self._repo.get_latest_playbook("XAUUSD")
         chart_report = await self._repo.get_latest_chart_report("XAUUSD")
+        today_high_events = await self._today_high_impact_events()
         spot_str = format_decimal_4(playbook.spot_price) if playbook is not None else None
         breakout_str = format_decimal_4(playbook.breakout_price) if playbook is not None else None
         target_str = format_decimal_4(playbook.target_price) if playbook is not None else None
@@ -646,6 +685,7 @@ class DashboardService:
             pullback_low=pb_low_str,
             pullback_high=pb_high_str,
             dxy_hedge_threshold=format_decimal_4(self._settings.default_dxy_hedge_threshold),
+            high_impact_events=today_high_events,
         )
 
         tg_notifier = notifier or TelegramNotifier(
@@ -704,8 +744,15 @@ class DashboardService:
         notifier: TelegramNotifier | None = None,
     ) -> TriggerEvaluateResponse:
         """Run deterministic 24/7 Trigger Watcher against active playbook rules."""
+        now_utc = request.evaluated_at_utc or datetime.now(UTC)
+        today_high_events = await self._today_high_impact_events(now_utc=now_utc)
+        event_haircut = Decimal("0.50") if today_high_events else Decimal("1.00")
+
         chart_report = await self._repo.get_latest_chart_report("XAUUSD")
-        playbook, risk = await self._ensure_playbook(chart_report=chart_report)
+        playbook, risk = await self._ensure_playbook(
+            chart_report=chart_report,
+            event_risk_haircut=event_haircut,
+        )
         pulse = await self._repo.get_latest_market_pulse(playbook.symbol)
 
         current_price = (
@@ -734,7 +781,6 @@ class DashboardService:
             ):
                 last_triggered_by_code[event.scenario_code] = event.triggered_at
 
-        now_utc = request.evaluated_at_utc or datetime.now(UTC)
         eval_result = evaluate_trigger_rules(
             TriggerEvaluationInput(
                 playbook_id=playbook.id,
@@ -753,6 +799,10 @@ class DashboardService:
                 cooldown_seconds=self._settings.trigger_cooldown_seconds,
                 single_fire_per_playbook=not request.dispatch_telegram,
                 respect_weekend_closure=request.respect_weekend_closure,
+                upcoming_high_impact_events=today_high_events,
+                pre_event_alert_minutes=self._settings.pre_event_alert_minutes,
+                whipsaw_lockout_before_minutes=self._settings.whipsaw_lockout_before_minutes,
+                whipsaw_lockout_after_minutes=self._settings.whipsaw_lockout_after_minutes,
                 evaluated_at=now_utc,
             )
         )

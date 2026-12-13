@@ -29,6 +29,7 @@ class RiskCalibrationInput:
     atr_14: Decimal
     atr_multiplier: Decimal = Decimal("1.20")
     correlation_haircut: Decimal = Decimal("1.00")
+    event_risk_haircut: Decimal = Decimal("1.00")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +43,7 @@ class RiskCalibrationResult:
     max_position_size: Decimal
     atr_14: Decimal
     correlation_haircut: Decimal
+    event_risk_haircut: Decimal = Decimal("1.0000")
 
     @property
     def max_position_size_lots(self) -> Decimal:
@@ -76,6 +78,8 @@ def calculate_risk_calibration(params: RiskCalibrationInput) -> RiskCalibrationR
         raise ValueError("atr_multiplier must be strictly positive")
     if params.correlation_haircut <= ZERO or params.correlation_haircut > ONE:
         raise ValueError("correlation_haircut must be within (0, 1]")
+    if params.event_risk_haircut <= ZERO or params.event_risk_haircut > ONE:
+        raise ValueError("event_risk_haircut must be within (0, 1]")
 
     risk_budget_usd = (params.account_balance * params.risk_pct).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
@@ -101,7 +105,7 @@ def calculate_risk_calibration(params: RiskCalibrationInput) -> RiskCalibrationR
         raise ValueError("Computed stop_distance must be strictly positive")
 
     raw_size = risk_budget_usd / stop_distance
-    adjusted_size = (raw_size * params.correlation_haircut).quantize(
+    adjusted_size = (raw_size * params.correlation_haircut * params.event_risk_haircut).quantize(
         SIZE_QUANT, rounding=ROUND_DOWN
     )
 
@@ -115,6 +119,7 @@ def calculate_risk_calibration(params: RiskCalibrationInput) -> RiskCalibrationR
         correlation_haircut=params.correlation_haircut.quantize(
             PRICE_QUANT, rounding=ROUND_HALF_UP
         ),
+        event_risk_haircut=params.event_risk_haircut.quantize(PRICE_QUANT, rounding=ROUND_HALF_UP),
     )
 
 
