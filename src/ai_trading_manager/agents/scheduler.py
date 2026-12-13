@@ -262,13 +262,7 @@ class WorkflowScheduler:
             dxy: Decimal | None = None
             feed = self._market_feed or MarketFeedClient()
             try:
-                bundle = await feed.fetch_market_bundle(fallback_anchor_gold=playbook.spot_price)
-                xau_series = bundle.daily_assets.get("XAUUSD")
-                dxy_series = bundle.daily_assets.get("DXY")
-                if xau_series is not None:
-                    spot = xau_series.latest_price
-                if dxy_series is not None:
-                    dxy = dxy_series.latest_price
+                spot, dxy = await feed.fetch_spot_and_dxy(fallback_anchor_gold=playbook.spot_price)
             except Exception:
                 logger.warning(
                     "Trigger poll market feed failed; falling back to persisted spot price."

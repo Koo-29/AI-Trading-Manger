@@ -7,6 +7,7 @@ JSON parsing boundary; `float` never propagates into domain or engine layers.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -14,10 +15,16 @@ from urllib.parse import quote
 
 import httpx
 
+from ai_trading_manager.core.config import get_settings
 from ai_trading_manager.engine.indicators import resample_1h_to_4h
 from ai_trading_manager.schemas.market import AssetSeries, MarketFeedBundle, OHLCVBar
 
+logger = logging.getLogger(__name__)
+
 YAHOO_CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
+TWELVEDATA_SPOT_SYMBOL = "XAU/USD"
+TWELVEDATA_1H_OUTPUTSIZE = 240
+TWELVEDATA_1D_OUTPUTSIZE = 120
 DEFAULT_TIMEOUT_SECONDS = 8.0
 MIN_REQUIRED_BARS = 52
 PRICE_QUANT = Decimal("0.0001")
@@ -32,6 +39,10 @@ DAILY_TICKERS: dict[str, str] = {
     "BTCUSD": "BTC-USD",
     "USOIL": "CL=F",
     "US30Y": "^TYX",
+}
+
+NON_GOLD_DAILY_TICKERS: dict[str, str] = {
+    sym: ticker for sym, ticker in DAILY_TICKERS.items() if sym != "XAUUSD"
 }
 
 BASELINE_PRICES: dict[str, Decimal] = {
@@ -143,6 +154,79 @@ def _compute_change_pct(bars: list[OHLCVBar], latest_price: Decimal) -> Decimal:
     return ZERO.quantize(PCT_QUANT)
 
 
+def _parse_twelvedata_timestamp(raw: object) -> datetime:
+    """Parse a Twelve Data UTC datetime string into an aware UTC datetime."""
+    if raw is None:
+        raise ValueError("Missing Twelve Data bar datetime")
+    text = str(raw).strip()
+    if not text:
+        raise ValueError("Empty Twelve Data bar datetime")
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _parse_twelvedata_time_series(payload: dict[str, Any]) -> list[OHLCVBar]:
+    """Parse Twelve Data /time_series JSON directly into ascending Decimal OHLCV bars."""
+    if str(payload.get("status", "")).lower() == "error":
+        msg = payload.get("message") or payload.get("code") or "unknown error"
+        raise ValueError(f"Twelve Data API error: {msg}")
+
+    raw_values = payload.get("values")
+    if not isinstance(raw_values, list) or not raw_values:
+        raise ValueError("Twelve Data /time_series returned empty values")
+
+    bars: list[OHLCVBar] = []
+    for row in raw_values:
+        if not isinstance(row, dict):
+            continue
+        close_dec = _to_decimal(row.get("close"))
+        if close_dec is None or close_dec <= ZERO:
+            continue
+
+        ts = _parse_twelvedata_timestamp(row.get("datetime"))
+        open_dec = _to_decimal(row.get("open")) or close_dec
+        high_dec = _to_decimal(row.get("high")) or close_dec
+        low_dec = _to_decimal(row.get("low")) or close_dec
+        vol_dec = _to_decimal(row.get("volume")) or ZERO
+
+        norm_open = open_dec.quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
+        norm_high = high_dec.quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
+        norm_low = low_dec.quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
+        norm_close = close_dec.quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
+
+        bars.append(
+            OHLCVBar(
+                timestamp=ts,
+                open=norm_open,
+                high=max(norm_high, norm_open, norm_close),
+                low=min(norm_low, norm_open, norm_close),
+                close=norm_close,
+                volume=vol_dec,
+            )
+        )
+
+    if not bars:
+        raise ValueError("No valid OHLCV bars parsed from Twelve Data /time_series")
+
+    bars.sort(key=lambda bar: bar.timestamp)
+    return bars
+
+
+def _parse_twelvedata_price(payload: dict[str, Any]) -> Decimal:
+    """Parse Twelve Data /price JSON directly into quantized Decimal."""
+    if str(payload.get("status", "")).lower() == "error":
+        msg = payload.get("message") or payload.get("code") or "unknown error"
+        raise ValueError(f"Twelve Data /price error: {msg}")
+    price_dec = _to_decimal(payload.get("price"))
+    if price_dec is None or price_dec <= ZERO:
+        raise ValueError("Invalid spot price returned by Twelve Data /price")
+    return price_dec.quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
+
+
 def _build_synthetic_bars(
     anchor_price: Decimal,
     count: int,
@@ -241,17 +325,45 @@ def build_fallback_bundle(
 
 
 class MarketFeedClient:
-    """Async market data fetcher with Decimal boundary conversion and graceful fallback."""
+    """Async market data fetcher supporting Twelve Data spot XAU/USD + Yahoo fallback."""
 
     def __init__(
         self,
         transport: httpx.AsyncBaseTransport | None = None,
         client: httpx.AsyncClient | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        twelvedata_api_key: str | None = None,
+        twelvedata_base_url: str | None = None,
     ) -> None:
+        settings = get_settings()
         self._transport = transport
         self._external_client = client
         self._timeout = timeout_seconds
+
+        raw_key = (
+            twelvedata_api_key
+            if twelvedata_api_key is not None
+            else settings.resolved_twelvedata_api_key
+        )
+        cleaned_key = raw_key.strip() if raw_key is not None else None
+        self._twelvedata_api_key: str | None = cleaned_key or None
+
+        raw_base = (
+            twelvedata_base_url if twelvedata_base_url is not None else settings.twelvedata_base_url
+        )
+        self._twelvedata_base_url = raw_base.rstrip("/")
+
+    def _acquire_client(self) -> tuple[httpx.AsyncClient, bool]:
+        """Return an async HTTP client and whether this call owns its lifecycle."""
+        if self._external_client is not None:
+            return self._external_client, False
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; AITradingManager/0.2)"}
+        client = httpx.AsyncClient(
+            timeout=self._timeout,
+            transport=self._transport,
+            headers=headers,
+        )
+        return client, True
 
     async def _fetch_chart(
         self,
@@ -271,6 +383,90 @@ class MarketFeedClient:
         response.raise_for_status()
         payload: dict[str, Any] = response.json()
         return _parse_chart_bars(logical_symbol, payload)
+
+    async def _fetch_twelvedata_time_series(
+        self,
+        client: httpx.AsyncClient,
+        interval: str,
+        outputsize: int,
+    ) -> list[OHLCVBar]:
+        """Fetch and parse spot XAU/USD OHLC bars from Twelve Data /time_series."""
+        if not self._twelvedata_api_key:
+            raise ValueError("TWELVEDATA_API_KEY is not configured")
+        url = f"{self._twelvedata_base_url}/time_series"
+        response = await client.get(
+            url,
+            params={
+                "symbol": TWELVEDATA_SPOT_SYMBOL,
+                "interval": interval,
+                "outputsize": str(outputsize),
+                "order": "ASC",
+                "timezone": "UTC",
+                "apikey": self._twelvedata_api_key,
+            },
+        )
+        response.raise_for_status()
+        payload: dict[str, Any] = response.json()
+        return _parse_twelvedata_time_series(payload)
+
+    async def _fetch_twelvedata_spot_price(self, client: httpx.AsyncClient) -> Decimal:
+        """Fetch real-time spot XAU/USD quote from Twelve Data /price (1 credit)."""
+        if not self._twelvedata_api_key:
+            raise ValueError("TWELVEDATA_API_KEY is not configured")
+        url = f"{self._twelvedata_base_url}/price"
+        response = await client.get(
+            url,
+            params={
+                "symbol": TWELVEDATA_SPOT_SYMBOL,
+                "apikey": self._twelvedata_api_key,
+            },
+        )
+        response.raise_for_status()
+        payload: dict[str, Any] = response.json()
+        return _parse_twelvedata_price(payload)
+
+    async def _fetch_twelvedata_gold_spot(
+        self,
+        client: httpx.AsyncClient,
+    ) -> tuple[AssetSeries, list[OHLCVBar], list[OHLCVBar], list[OHLCVBar]]:
+        """Fetch Twelve Data spot XAU/USD 1H, resampled 4H, 1D bars, and live spot price."""
+        bars_1h, bars_1d, spot_price = await asyncio.gather(
+            self._fetch_twelvedata_time_series(client, "1h", TWELVEDATA_1H_OUTPUTSIZE),
+            self._fetch_twelvedata_time_series(client, "1day", TWELVEDATA_1D_OUTPUTSIZE),
+            self._fetch_twelvedata_spot_price(client),
+        )
+        bars_4h = resample_1h_to_4h(bars_1h)
+        if (
+            len(bars_1h) < MIN_REQUIRED_BARS
+            or len(bars_4h) < MIN_REQUIRED_BARS
+            or len(bars_1d) < MIN_REQUIRED_BARS
+        ):
+            raise ValueError("Insufficient Twelve Data historical bars for EMA 52")
+
+        xau_series = AssetSeries(
+            logical_symbol="XAUUSD",
+            ticker=TWELVEDATA_SPOT_SYMBOL,
+            latest_price=spot_price,
+            change_pct=_compute_change_pct(bars_1d, spot_price),
+            bars=bars_1d,
+            source_status="LIVE",
+        )
+        return xau_series, bars_1h, bars_4h, bars_1d
+
+    async def _try_fetch_twelvedata_gold_spot(
+        self,
+        client: httpx.AsyncClient,
+    ) -> tuple[AssetSeries, list[OHLCVBar], list[OHLCVBar], list[OHLCVBar]] | None:
+        """Attempt Twelve Data spot XAU/USD fetch; warn and return None to trigger fallback."""
+        try:
+            return await self._fetch_twelvedata_gold_spot(client)
+        except Exception as exc:
+            logger.warning(
+                "Twelve Data XAU/USD spot feed failed (%s: %s); falling back to Yahoo GC=F.",
+                type(exc).__name__,
+                exc,
+            )
+            return None
 
     async def _build_daily_series(
         self,
@@ -320,20 +516,131 @@ class MarketFeedClient:
                 source_status="FALLBACK",
             )
 
+    @staticmethod
+    def _finalize_bundle(
+        daily_assets: dict[str, AssetSeries],
+        bars_1h: list[OHLCVBar],
+        bars_4h: list[OHLCVBar],
+        bars_1d: list[OHLCVBar],
+    ) -> MarketFeedBundle:
+        """Build final MarketFeedBundle from assembled daily assets and Gold bars."""
+        any_fallback = any(series.source_status == "FALLBACK" for series in daily_assets.values())
+        bundle_status: str = "FALLBACK" if any_fallback else "LIVE"
+        fallback_reason = (
+            "One or more secondary cross-asset feeds fell back to last valid snapshot"
+            if any_fallback
+            else None
+        )
+        return MarketFeedBundle(
+            fetched_at=datetime.now(UTC),
+            source_status="FALLBACK" if bundle_status == "FALLBACK" else "LIVE",
+            fallback_reason=fallback_reason,
+            daily_assets=daily_assets,
+            gold_1h_bars=bars_1h,
+            gold_4h_bars=bars_4h,
+            gold_1d_bars=bars_1d,
+        )
+
+    def _assemble_yahoo_gold_bundle(
+        self,
+        daily_assets: dict[str, AssetSeries],
+        raw_1h: tuple[list[OHLCVBar], Decimal] | BaseException,
+        raw_3mo_1h: tuple[list[OHLCVBar], Decimal] | BaseException,
+        fallback_anchor_gold: Decimal | None,
+    ) -> MarketFeedBundle:
+        """Validate Yahoo GC=F daily/intraday results and build bundle or fallback."""
+        xau_daily = daily_assets.get("XAUUSD")
+        if xau_daily is None or xau_daily.source_status == "FALLBACK":
+            return build_fallback_bundle(
+                reason="Upstream Gold daily feed unavailable; using last valid snapshot",
+                anchor_gold_price=fallback_anchor_gold,
+            )
+
+        if isinstance(raw_1h, BaseException) or isinstance(raw_3mo_1h, BaseException):
+            return build_fallback_bundle(
+                reason="Intraday Gold 1H/4H feed unavailable; using last valid snapshot",
+                anchor_gold_price=xau_daily.latest_price,
+            )
+
+        bars_1h, latest_1h_price = raw_1h
+        bars_3mo_1h, _ = raw_3mo_1h
+        bars_4h = resample_1h_to_4h(bars_3mo_1h)
+        bars_1d = xau_daily.bars
+
+        if (
+            len(bars_1h) < MIN_REQUIRED_BARS
+            or len(bars_4h) < MIN_REQUIRED_BARS
+            or len(bars_1d) < MIN_REQUIRED_BARS
+        ):
+            return build_fallback_bundle(
+                reason="Insufficient historical bars for EMA 52; using last valid snapshot",
+                anchor_gold_price=xau_daily.latest_price,
+            )
+
+        if latest_1h_price > ZERO:
+            daily_assets["XAUUSD"] = xau_daily.model_copy(
+                update={
+                    "latest_price": latest_1h_price,
+                    "change_pct": _compute_change_pct(bars_1d, latest_1h_price),
+                }
+            )
+
+        return self._finalize_bundle(
+            daily_assets=daily_assets,
+            bars_1h=bars_1h,
+            bars_4h=bars_4h,
+            bars_1d=bars_1d,
+        )
+
     async def fetch_market_bundle(
         self,
         fallback_anchor_gold: Decimal | None = None,
     ) -> MarketFeedBundle:
         """Fetch cross-asset daily quotes and Gold 1H/4H/1D bars with graceful fallback."""
-        headers = {"User-Agent": "Mozilla/5.0 (compatible; AITradingManager/0.2)"}
-        owns_client = self._external_client is None
-        client = self._external_client or httpx.AsyncClient(
-            timeout=self._timeout,
-            transport=self._transport,
-            headers=headers,
-        )
-
+        client, owns_client = self._acquire_client()
         try:
+            if self._twelvedata_api_key is not None:
+                non_gold_tasks = [
+                    self._build_daily_series(client, sym, ticker, fallback_anchor_gold)
+                    for sym, ticker in NON_GOLD_DAILY_TICKERS.items()
+                ]
+                non_gold_results, td_gold = await asyncio.gather(
+                    asyncio.gather(*non_gold_tasks),
+                    self._try_fetch_twelvedata_gold_spot(client),
+                )
+                daily_assets: dict[str, AssetSeries] = {
+                    item.logical_symbol: item for item in non_gold_results
+                }
+
+                if td_gold is not None:
+                    xau_series, bars_1h, bars_4h, bars_1d = td_gold
+                    daily_assets["XAUUSD"] = xau_series
+                    return self._finalize_bundle(
+                        daily_assets=daily_assets,
+                        bars_1h=bars_1h,
+                        bars_4h=bars_4h,
+                        bars_1d=bars_1d,
+                    )
+
+                # Fallback to Yahoo GC=F while preserving already-fetched cross-assets.
+                xau_daily_series, intraday_results = await asyncio.gather(
+                    self._build_daily_series(
+                        client, "XAUUSD", DAILY_TICKERS["XAUUSD"], fallback_anchor_gold
+                    ),
+                    asyncio.gather(
+                        self._fetch_chart(client, "XAUUSD", DAILY_TICKERS["XAUUSD"], "1mo", "1h"),
+                        self._fetch_chart(client, "XAUUSD", DAILY_TICKERS["XAUUSD"], "3mo", "1h"),
+                        return_exceptions=True,
+                    ),
+                )
+                daily_assets["XAUUSD"] = xau_daily_series
+                return self._assemble_yahoo_gold_bundle(
+                    daily_assets=daily_assets,
+                    raw_1h=intraday_results[0],
+                    raw_3mo_1h=intraday_results[1],
+                    fallback_anchor_gold=fallback_anchor_gold,
+                )
+
             daily_tasks = [
                 self._build_daily_series(client, sym, ticker, fallback_anchor_gold)
                 for sym, ticker in DAILY_TICKERS.items()
@@ -347,73 +654,75 @@ class MarketFeedClient:
                 asyncio.gather(*daily_tasks),
                 asyncio.gather(gold_1h_task, gold_3mo_1h_task, return_exceptions=True),
             )
-
-            raw_1h = intraday_results[0]
-            raw_3mo_1h = intraday_results[1]
-
-            daily_assets: dict[str, AssetSeries] = {
+            yahoo_daily_assets: dict[str, AssetSeries] = {
                 item.logical_symbol: item for item in daily_results
             }
-
-            xau_daily = daily_assets.get("XAUUSD")
-            if xau_daily is None or xau_daily.source_status == "FALLBACK":
-                return build_fallback_bundle(
-                    reason="Upstream Gold daily feed unavailable; using last valid snapshot",
-                    anchor_gold_price=fallback_anchor_gold,
-                )
-
-            if isinstance(raw_1h, BaseException) or isinstance(raw_3mo_1h, BaseException):
-                return build_fallback_bundle(
-                    reason="Intraday Gold 1H/4H feed unavailable; using last valid snapshot",
-                    anchor_gold_price=xau_daily.latest_price,
-                )
-
-            bars_1h, latest_1h_price = raw_1h
-            bars_3mo_1h, _ = raw_3mo_1h
-            bars_4h = resample_1h_to_4h(bars_3mo_1h)
-            bars_1d = xau_daily.bars
-
-            if (
-                len(bars_1h) < MIN_REQUIRED_BARS
-                or len(bars_4h) < MIN_REQUIRED_BARS
-                or len(bars_1d) < MIN_REQUIRED_BARS
-            ):
-                return build_fallback_bundle(
-                    reason="Insufficient historical bars for EMA 52; using last valid snapshot",
-                    anchor_gold_price=xau_daily.latest_price,
-                )
-
-            # Sync XAUUSD daily latest_price to live intraday quote if fresher
-            if latest_1h_price > ZERO:
-                daily_assets["XAUUSD"] = xau_daily.model_copy(
-                    update={
-                        "latest_price": latest_1h_price,
-                        "change_pct": _compute_change_pct(bars_1d, latest_1h_price),
-                    }
-                )
-
-            any_fallback = any(s.source_status == "FALLBACK" for s in daily_assets.values())
-            bundle_status: str = "FALLBACK" if any_fallback else "LIVE"
-            fallback_reason = (
-                "One or more secondary cross-asset feeds fell back to last valid snapshot"
-                if any_fallback
-                else None
-            )
-
-            return MarketFeedBundle(
-                fetched_at=datetime.now(UTC),
-                source_status="FALLBACK" if bundle_status == "FALLBACK" else "LIVE",
-                fallback_reason=fallback_reason,
-                daily_assets=daily_assets,
-                gold_1h_bars=bars_1h,
-                gold_4h_bars=bars_4h,
-                gold_1d_bars=bars_1d,
+            return self._assemble_yahoo_gold_bundle(
+                daily_assets=yahoo_daily_assets,
+                raw_1h=intraday_results[0],
+                raw_3mo_1h=intraday_results[1],
+                fallback_anchor_gold=fallback_anchor_gold,
             )
         except Exception as exc:
             return build_fallback_bundle(
                 reason=f"Market feed error ({type(exc).__name__}); using fallback snapshot",
                 anchor_gold_price=fallback_anchor_gold,
             )
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def _fetch_yahoo_latest(
+        self,
+        client: httpx.AsyncClient,
+        logical_symbol: str,
+        ticker: str,
+    ) -> Decimal | None:
+        """Fetch latest Yahoo chart price with graceful None on error."""
+        try:
+            _, latest_price = await self._fetch_chart(
+                client=client,
+                logical_symbol=logical_symbol,
+                ticker=ticker,
+                range_str="5d",
+                interval_str="1d",
+            )
+            return latest_price
+        except Exception:
+            return None
+
+    async def _fetch_gold_spot_only(
+        self,
+        client: httpx.AsyncClient,
+        fallback_anchor_gold: Decimal | None,
+    ) -> Decimal:
+        """Fetch spot Gold quote via Twelve Data /price (1 credit) with GC=F fallback."""
+        if self._twelvedata_api_key is not None:
+            try:
+                return await self._fetch_twelvedata_spot_price(client)
+            except Exception as exc:
+                logger.warning(
+                    "Twelve Data /price poll failed (%s: %s); falling back to Yahoo GC=F.",
+                    type(exc).__name__,
+                    exc,
+                )
+        yahoo_gold = await self._fetch_yahoo_latest(client, "XAUUSD", DAILY_TICKERS["XAUUSD"])
+        if yahoo_gold is not None:
+            return yahoo_gold
+        return fallback_anchor_gold or BASELINE_PRICES["XAUUSD"]
+
+    async def fetch_spot_and_dxy(
+        self,
+        fallback_anchor_gold: Decimal | None = None,
+    ) -> tuple[Decimal, Decimal | None]:
+        """Lightweight 24/7 poll fetching only Gold spot (1 TD credit) and DXY."""
+        client, owns_client = self._acquire_client()
+        try:
+            spot, dxy = await asyncio.gather(
+                self._fetch_gold_spot_only(client, fallback_anchor_gold),
+                self._fetch_yahoo_latest(client, "DXY", DAILY_TICKERS["DXY"]),
+            )
+            return spot, dxy
         finally:
             if owns_client:
                 await client.aclose()
