@@ -141,6 +141,8 @@ class DailyReviewResponse(BaseModel):
     psychological_biases: list[str]
     lessons_created: list[LessonCandidateDTO]
     created_lesson_ids: list[int]
+    outcome: str | None = None
+    realized_r: str | None = None
 
 
 class RedTeamReviewDTO(BaseModel):

@@ -142,26 +142,29 @@ export function HeaderBar({
             })}
           </nav>
 
-          {mode === 'command' && (
-            <button
-              type="button"
-              onClick={onTogglePipeline}
-              aria-pressed={!pipelineCollapsed}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-canvas border border-hairline hover:border-ink-muted/60 text-xs font-mono text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
-            >
-              {pipelineCollapsed ? (
-                <>
-                  <ChevronDown className="w-3.5 h-3.5 text-signal-engine" />
-                  <span>Show Pipeline</span>
-                </>
-              ) : (
-                <>
-                  <ChevronUp className="w-3.5 h-3.5 text-signal-engine" />
-                  <span>Hide Pipeline</span>
-                </>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={mode !== 'command'}
+            aria-hidden={mode !== 'command'}
+            tabIndex={mode === 'command' ? 0 : -1}
+            onClick={onTogglePipeline}
+            aria-pressed={!pipelineCollapsed}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-canvas border border-hairline hover:border-ink-muted/60 text-xs font-mono text-ink-secondary hover:text-ink-primary transition-colors ${
+              mode === 'command' ? 'cursor-pointer' : 'invisible pointer-events-none'
+            }`}
+          >
+            {pipelineCollapsed ? (
+              <>
+                <ChevronDown className="w-3.5 h-3.5 text-signal-engine" />
+                <span>Show Pipeline</span>
+              </>
+            ) : (
+              <>
+                <ChevronUp className="w-3.5 h-3.5 text-signal-engine" />
+                <span>Hide Pipeline</span>
+              </>
+            )}
+          </button>
         </div>
 
         {/* Right: Single-Trade Risk Cap + Compact Telegram Push CTA + Status Tooltip Badge */}

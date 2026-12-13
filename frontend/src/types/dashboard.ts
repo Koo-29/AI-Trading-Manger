@@ -238,3 +238,25 @@ export interface ReviewHistory {
   readonly triggers: readonly TriggerEventRecord[];
   readonly reviews: readonly RedTeamReviewRecord[];
 }
+
+export interface EquityCurvePoint {
+  readonly date: string;
+  readonly playbookId: number;
+  readonly outcome: string;
+  readonly tradeR: DecimalString;
+  readonly cumulativeR: DecimalString;
+}
+
+export interface PerformanceSummaryResponse {
+  readonly symbol: string;
+  readonly winRate: DecimalString;
+  readonly totalTriggered: number;
+  readonly wins: number;
+  readonly losses: number;
+  readonly openOrExpired: number;
+  readonly noTradeCount: number;
+  readonly netR: DecimalString;
+  readonly avgWinR: DecimalString;
+  readonly guardrailSaves: number;
+  readonly equityCurve: readonly EquityCurvePoint[];
+}

@@ -20,6 +20,7 @@ from ai_trading_manager.schemas.dashboard import (
     BotNotifyResponse,
     EngineMetricsResponse,
     LessonRuleResponse,
+    PerformanceSummaryResponse,
     PlaybookTodayResponse,
 )
 from ai_trading_manager.schemas.market import EngineRefreshResponse
@@ -130,3 +131,14 @@ async def get_scheduler_status(request: Request) -> SchedulerStatusResponse:
     if scheduler is None:
         scheduler = WorkflowScheduler(session_factory=async_session_factory, enabled=False)
     return scheduler.get_status()
+
+
+@router.get(
+    "/analytics/performance",
+    response_model=PerformanceSummaryResponse,
+    response_model_by_alias=True,
+)
+async def get_performance_analytics(session: DbSession) -> PerformanceSummaryResponse:
+    """Return deterministic Manager win-rate, Net R, Avg Win R, and equity curve summary."""
+    service = DashboardService(session)
+    return await service.get_performance_analytics()
