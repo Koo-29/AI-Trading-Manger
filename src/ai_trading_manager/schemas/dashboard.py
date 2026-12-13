@@ -188,3 +188,33 @@ class LessonRuleResponse(BaseModel):
     confidence_weight: int
     is_active: bool
     created_at: datetime
+
+
+class EquityCurvePointDTO(BaseModel):
+    """Single chronological trade point on the Manager cumulative R curve."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    date: str
+    playbook_id: int = Field(serialization_alias="playbookId")
+    outcome: str
+    trade_r: str = Field(serialization_alias="tradeR")
+    cumulative_r: str = Field(serialization_alias="cumulativeR")
+
+
+class PerformanceSummaryResponse(BaseModel):
+    """GET /api/v1/analytics/performance aggregated Manager win-rate & R stats."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    symbol: str
+    win_rate: str = Field(serialization_alias="winRate")
+    total_triggered: int = Field(serialization_alias="totalTriggered")
+    wins: int
+    losses: int
+    open_or_expired: int = Field(serialization_alias="openOrExpired")
+    no_trade_count: int = Field(serialization_alias="noTradeCount")
+    net_r: str = Field(serialization_alias="netR")
+    avg_win_r: str = Field(serialization_alias="avgWinR")
+    guardrail_saves: int = Field(serialization_alias="guardrailSaves")
+    equity_curve: list[EquityCurvePointDTO] = Field(serialization_alias="equityCurve")

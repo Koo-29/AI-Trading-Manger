@@ -33,3 +33,13 @@ class RedTeamVerdict(StrEnum):
 
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+
+
+class PlaybookOutcome(StrEnum):
+    """Graded execution outcome of a daily trading playbook."""
+
+    WIN = "WIN"
+    LOSS = "LOSS"
+    OPEN = "OPEN"
+    EXPIRED = "EXPIRED"
+    NO_TRADE = "NO_TRADE"
