@@ -2,13 +2,27 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal
 
 import httpx
 
+from ai_trading_manager.engine.risk_engine import (
+    PRICE_QUANT,
+    SIZE_QUANT,
+    format_lots,
+    format_oz_2,
+)
 from ai_trading_manager.schemas.trigger import TriggerMatch
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
+
+_DIRECTION_MAP: dict[str, str] = {
+    "LONG": "BUY (做多)",
+    "SHORT": "SELL (做空)",
+    "REDUCE": "CLOSE 50% / 减半仓位 (Hedge)",
+    "FLAT": "CLOSE ALL / 全部平仓 (Stop Out)",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +35,24 @@ class TelegramDispatchResult:
     sent_at_utc: datetime
 
 
+def _format_direction_mt5(direction: str) -> str:
+    """Map engine direction enum string into actionable MT4/MT5 ticket action."""
+    return _DIRECTION_MAP.get(direction.upper(), direction)
+
+
+def _safe_decimal(raw: str) -> Decimal:
+    """Parse exact Decimal string safely without float intermediate."""
+    try:
+        return Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+
+
+def _compute_tp1(entry: Decimal, tp2: Decimal) -> Decimal:
+    """Compute midpoint TP1 target between entry and TP2 using Decimal math."""
+    return ((entry + tp2) / Decimal("2")).quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
+
+
 def format_playbook_briefing_message(
     playbook_id: int,
     symbol: str,
@@ -28,32 +60,80 @@ def format_playbook_briefing_message(
     invalidation_level: str,
     max_position_size: str,
     spot_price: str | None = None,
+    breakout_price: str | None = None,
+    target_price: str | None = None,
+    pullback_low: str | None = None,
+    pullback_high: str | None = None,
+    dxy_hedge_threshold: str = "105.2000",
 ) -> str:
-    """Format Today's Playbook summary as structured Telegram Markdown."""
+    """Format Today's Playbook summary as an actionable MT4/MT5 Telegram ticket."""
+    oz_dec = _safe_decimal(max_position_size)
+    lots_str = format_lots(oz_dec)
+    oz_2 = format_oz_2(oz_dec)
+
+    half_oz = (oz_dec * Decimal("0.5")).quantize(SIZE_QUANT, rounding=ROUND_DOWN)
+    half_lots = format_lots(half_oz)
+    half_oz_2 = format_oz_2(half_oz)
+
     lines = [
         f"*AI Trading Manager · {symbol} Playbook #{playbook_id}*",
         f"Status: `{status}`",
     ]
     if spot_price is not None:
         lines.append(f"Spot: `{spot_price}`")
+
     lines.extend(
         [
-            f"Hard Invalidation: `{invalidation_level}`",
-            f"Max Position Size: `{max_position_size} oz`",
+            f"Stop Loss (硬止损): `{invalidation_level}`",
+            f"Max Size: `{lots_str} Lots ({oz_2} oz)`",
         ]
+    )
+
+    if breakout_price is not None and target_price is not None:
+        tp1_a = _compute_tp1(_safe_decimal(breakout_price), _safe_decimal(target_price))
+        lines.extend(
+            [
+                "",
+                "*[A] Breakout · BUY (做多)*",
+                f"Entry Zone: `>= {breakout_price}`",
+                f"Stop Loss (SL): `{invalidation_level}`",
+                f"TP1: `{tp1_a:.4f}` | TP2: `{target_price}`",
+            ]
+        )
+
+    if pullback_low is not None and pullback_high is not None:
+        lines.extend(
+            [
+                "",
+                "*[B] Pullback · BUY (做多)*",
+                f"Entry Zone: `{pullback_low} – {pullback_high}`",
+                f"Stop Loss (SL): `{invalidation_level}`",
+            ]
+        )
+        if breakout_price is not None and target_price is not None:
+            lines.append(f"TP1: `{breakout_price}` | TP2: `{target_price}`")
+
+    lines.append(
+        f"Hedge: `DXY > {dxy_hedge_threshold}` → CLOSE 50% / 减半仓位 "
+        f"(`Target Cap: {half_lots} Lots ({half_oz_2} oz)`)"
     )
     return "\n".join(lines)
 
 
 def format_trigger_alert_message(symbol: str, match: TriggerMatch) -> str:
-    """Format a real-time 24/7 Trigger Event trade recommendation in Markdown."""
+    """Format a real-time 24/7 Trigger Event MT4/MT5 ticket alert in Markdown."""
+    mt5_direction = _format_direction_mt5(match.direction)
+    lots_str = format_lots(match.max_position_size)
+    oz_2 = format_oz_2(match.max_position_size)
+    size_label = "Target Cap" if match.direction in {"REDUCE", "FLAT"} else "Max Size"
+
     return "\n".join(
         [
             f"🚨 *Trigger Alert · {symbol}* (`Scenario {match.scenario_code}`)",
-            f"Direction: *{match.direction}*",
+            f"Action: *{mt5_direction}*",
             f"Trigger Price: `{match.trigger_price:.4f}`",
-            f"Hard Invalidation: `{match.invalidation_level:.4f}`",
-            f"Max Position Cap: `{match.max_position_size:.4f} oz`",
+            f"Stop Loss (硬止损): `{match.invalidation_level:.4f}`",
+            f"{size_label}: `{lots_str} Lots ({oz_2} oz)`",
             f"Rule: `{match.rule_matched}`",
         ]
     )

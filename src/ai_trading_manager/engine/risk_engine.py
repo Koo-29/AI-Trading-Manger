@@ -9,6 +9,9 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 PRICE_QUANT = Decimal("0.0001")
 SIZE_QUANT = Decimal("0.0001")
+LOT_QUANT = Decimal("0.01")
+MIN_NONZERO_LOT = Decimal("0.01")
+OZ_PER_LOT = Decimal("100")
 PCT_QUANT = Decimal("0.01")
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -39,6 +42,11 @@ class RiskCalibrationResult:
     max_position_size: Decimal
     atr_14: Decimal
     correlation_haircut: Decimal
+
+    @property
+    def max_position_size_lots(self) -> Decimal:
+        """Convert authoritative ounce size to standard MT4/MT5 lots (1 Lot = 100 oz)."""
+        return oz_to_lots(self.max_position_size)
 
 
 def calculate_risk_calibration(params: RiskCalibrationInput) -> RiskCalibrationResult:
@@ -108,6 +116,24 @@ def calculate_risk_calibration(params: RiskCalibrationInput) -> RiskCalibrationR
             PRICE_QUANT, rounding=ROUND_HALF_UP
         ),
     )
+
+
+def oz_to_lots(oz: Decimal) -> Decimal:
+    """Convert troy ounces to standard MT4/MT5 lots (1.00 Lot = 100 oz), rounded DOWN."""
+    if oz <= ZERO:
+        return Decimal("0.00")
+    lots = (oz / OZ_PER_LOT).quantize(LOT_QUANT, rounding=ROUND_DOWN)
+    return max(lots, MIN_NONZERO_LOT)
+
+
+def format_lots(oz: Decimal) -> str:
+    """Format troy ounces as exact MT4/MT5 2-decimal lot string (e.g. '0.32')."""
+    return f"{oz_to_lots(oz):f}"
+
+
+def format_oz_2(oz: Decimal) -> str:
+    """Format troy ounces to 2 decimal places for compact display (e.g. '32.24')."""
+    return f"{oz.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):f}"
 
 
 def format_decimal_4(value: Decimal) -> str:

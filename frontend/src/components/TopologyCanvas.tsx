@@ -325,8 +325,8 @@ export function TopologyCanvas({
         title="Risk Lock"
         kind="deterministic"
         icon={<Lock className="w-3.5 h-3.5" />}
-        summary={`Hard Invalidation ${metrics.hardInvalidationLevel}`}
-        metricLabel={`Max ${metrics.maxPositionSizeOz} oz`}
+        summary={`Stop Loss ${metrics.hardInvalidationLevel}`}
+        metricLabel={`Max ${metrics.maxPositionSizeLots} Lots`}
         metricTone="danger"
         ports={['top', 'bottom']}
         selected={selectedNode === 'engine/risk'}

@@ -24,8 +24,11 @@ class TriggerEvaluationInput(BaseModel):
     invalidation_level: Decimal
     max_position_size: Decimal
     dxy_hedge_threshold: Decimal = Decimal("105.2000")
+    already_alerted_codes: set[str] = Field(default_factory=set)
     last_triggered_at_by_code: dict[str, datetime] = Field(default_factory=dict)
     cooldown_seconds: int = 900
+    single_fire_per_playbook: bool = True
+    respect_weekend_closure: bool = True
     evaluated_at: datetime
 
 
@@ -56,6 +59,8 @@ class TriggerEvaluateRequest(BaseModel):
     current_price: Decimal | None = None
     dxy_price: Decimal | None = None
     dispatch_telegram: bool = True
+    respect_weekend_closure: bool = False
+    evaluated_at_utc: datetime | None = None
 
 
 class TriggerEventDTO(BaseModel):
@@ -68,6 +73,7 @@ class TriggerEventDTO(BaseModel):
     trigger_price: str
     invalidation_level: str
     max_position_size: str
+    max_position_size_lots: str
     rule_matched: str
     notified_at: datetime | None
     triggered_at: datetime
