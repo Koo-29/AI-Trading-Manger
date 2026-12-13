@@ -227,9 +227,11 @@ def test_event_risk_haircut_and_telegram_warning_banner() -> None:
         spot_price="2742.8500",
         high_impact_events=[cpi_event],
     )
-    assert briefing.startswith("⚠️ *USD HIGH-IMPACT EVENT TODAY — 50% SIZE CAP ACTIVE*")
-    assert "`21:30 MYT` · CPI m/m (`Forecast: 0.3%`, `Prev: 0.2%`)" in briefing
-    assert "Max Size: `0.20 Lots (20.53 oz)`" in briefing
+    assert briefing.startswith("⚠️ <b>USD HIGH-IMPACT EVENT TODAY — 50% SIZE CAP ACTIVE</b>")
+    assert (
+        "<code>21:30 MYT</code> · CPI m/m (Forecast: <code>0.3%</code>, Prev: <code>0.2%</code>)"
+    ) in briefing
+    assert "Volume (Max): <code>0.20</code> Lots (20.53 oz)" in briefing
 
 
 @pytest.mark.asyncio

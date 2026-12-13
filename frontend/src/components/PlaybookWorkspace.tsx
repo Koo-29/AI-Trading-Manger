@@ -3,7 +3,7 @@ import { CalendarClock, Check, ClipboardCopy, ShieldAlert, Zap } from 'lucide-re
 import { CopyableValue } from './CopyableValue';
 import { PriceLadder } from './PriceLadder';
 import { MOCK_PLAYBOOK_TODAY } from '../data/mockData';
-import { halveLots, isoClock } from '../lib/decimal';
+import { halveLots, isoClock, cleanTimeframeText } from '../lib/decimal';
 import type {
   EngineMetricsResponse,
   PlaybookTodayResponse,
@@ -68,7 +68,7 @@ function buildScenarioViews(
         sideLabel: 'BUY STOP',
         accentBar: 'border-l-emerald-500',
         trigger: `≥ ${ladder.breakout}`,
-        note: s.condition,
+        note: cleanTimeframeText(s.condition),
         rows: [
           { label: 'Entry', value: ladder.breakout, tone: 'text-emerald-400' },
           { label: 'Stop Loss', value: sl, tone: 'text-rose-400' },
@@ -86,7 +86,7 @@ function buildScenarioViews(
         sideLabel: 'BUY LIMIT',
         accentBar: 'border-l-signal-engine',
         trigger: `${ladder.pullbackLow} – ${ladder.pullbackHigh}`,
-        note: s.confirmationNote ?? s.condition,
+        note: cleanTimeframeText(s.confirmationNote ?? s.condition),
         rows: [
           { label: 'Entry Zone', value: `${ladder.pullbackLow} – ${ladder.pullbackHigh}` },
           { label: 'Stop Loss', value: sl, tone: 'text-rose-400' },

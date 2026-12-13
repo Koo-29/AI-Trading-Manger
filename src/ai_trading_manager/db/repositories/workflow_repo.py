@@ -111,6 +111,8 @@ class WorkflowRepository:
         pb_low_str = format_decimal_4(chart.pullback_low)
         pb_high_str = format_decimal_4(chart.pullback_high)
         tf_4h = chart.timeframes["4H"]
+        label_4h = tf_4h.macd.summary_label
+        formatted_4h = label_4h if label_4h.startswith("4H") else f"4H {label_4h}"
 
         playbook.spot_price = spot_price
         playbook.breakout_price = chart.breakout_level
@@ -124,7 +126,7 @@ class WorkflowRepository:
                 "title": "[A] Breakout — Hold Key Level -> Trend Long",
                 "badge": "PRIMARY",
                 "variant": "emerald",
-                "condition": f"XAU/USD >= {breakout_str} (4H {tf_4h.macd.summary_label})",
+                "condition": f"XAU/USD >= {breakout_str} ({formatted_4h})",
                 "target_price": target_str,
             },
             {
