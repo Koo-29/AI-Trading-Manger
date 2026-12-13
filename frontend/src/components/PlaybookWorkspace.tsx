@@ -4,6 +4,7 @@ import { CopyableValue } from './CopyableValue';
 import { PriceLadder } from './PriceLadder';
 import { MOCK_PLAYBOOK_TODAY } from '../data/mockData';
 import { halveLots, isoClock, cleanTimeframeText } from '../lib/decimal';
+import { deriveMarketBias } from '../lib/marketBias';
 import type {
   EngineMetricsResponse,
   PlaybookTodayResponse,
@@ -240,9 +241,16 @@ export function PlaybookWorkspace({
   }, []);
 
   const ladder = resolveLadder(metrics, playbook);
+  const bias = deriveMarketBias(metrics, playbook);
   const views = buildScenarioViews(metrics, playbook, ladder);
   const events = playbook.highImpactEvents ?? [];
   const capActive = events.length > 0;
+  const biasTagCls =
+    bias.overall === 'BULLISH'
+      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+      : bias.overall === 'BEARISH'
+        ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+        : 'bg-amber-500/10 border-amber-500/30 text-amber-300';
 
   return (
     <section
@@ -255,9 +263,16 @@ export function PlaybookWorkspace({
       >
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
           <div>
-            <h2 className="text-lg font-display font-semibold tracking-tight text-ink-primary">
-              Today&apos;s Playbook · Gold
-            </h2>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-lg font-display font-semibold tracking-tight text-ink-primary">
+                Today&apos;s Playbook · Gold
+              </h2>
+              <span
+                className={`px-2 py-0.5 rounded-md border text-[11px] font-mono font-medium ${biasTagCls}`}
+              >
+                {bias.playbookRegimeLabel}
+              </span>
+            </div>
             <p className="text-xs text-ink-secondary mt-0.5">
               {playbook.symbol} · {playbook.tradingDate} · Rev #{playbook.revisionRound} · Red Team{' '}
               {playbook.redTeamVerdict} · {playbook.status}
