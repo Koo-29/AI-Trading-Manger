@@ -60,12 +60,16 @@ async def run_strategist_agent(
     tf_1d = chart.timeframes["Daily"]
     spot_px = pulse.asset_prices.get("XAUUSD", tf_4h.latest_close)
 
+    confluence_line = (
+        f"18-TF Tiered Resonance: {chart.confluence_summary}\n" if chart.confluence_summary else ""
+    )
     user_prompt = (
         f"Revision Round: {revision_round}\n"
         f"Spot XAU/USD: {spot_px:.4f} | Anomaly: {pulse.anomaly_label}\n"
         f"Chart 1H: {tf_1h.macd.summary_label}, EMA52={tf_1h.ema_52:.4f}\n"
         f"Chart 4H: {tf_4h.macd.summary_label}, EMA52={tf_4h.ema_52:.4f}\n"
         f"Chart Daily: {tf_1d.macd.summary_label}, EMA52={tf_1d.ema_52:.4f}\n"
+        f"{confluence_line}"
         f"Deterministic RiskEngine Floor: Invalidation={risk.invalidation_level:.4f}, "
         f"MaxSize={risk.max_position_size:.4f} oz, ATR(14)={risk.atr_14:.4f}\n"
         f"News ({news.bias}): {news.catalysts}\n"
