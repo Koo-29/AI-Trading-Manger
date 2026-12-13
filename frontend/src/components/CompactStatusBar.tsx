@@ -1,5 +1,5 @@
 import { ChevronDown, Loader2 } from 'lucide-react';
-import { buildPipelineSpecs } from './HorizontalPipeline';
+import { deriveMarketBias, type ShortBias, type TfDirection } from '../lib/marketBias';
 import type {
   EngineMetricsResponse,
   NodeId,
@@ -19,6 +19,26 @@ export interface CompactStatusBarProps {
   readonly onShowPipeline?: () => void;
 }
 
+function tfToneClass(dir: TfDirection): string {
+  if (dir === 'BULL') {
+    return 'text-emerald-300';
+  }
+  if (dir === 'BEAR') {
+    return 'text-rose-300';
+  }
+  return 'text-amber-300';
+}
+
+function shortBiasClass(bias: ShortBias): string {
+  if (bias === 'BULL') {
+    return 'text-emerald-300';
+  }
+  if (bias === 'BEAR') {
+    return 'text-rose-300';
+  }
+  return 'text-amber-300';
+}
+
 export function CompactStatusBar({
   metrics,
   playbook,
@@ -29,42 +49,98 @@ export function CompactStatusBar({
   onSelectNode,
   onShowPipeline,
 }: CompactStatusBarProps): JSX.Element {
-  const specs = buildPipelineSpecs(metrics, playbook);
+  const bias = deriveMarketBias(metrics, playbook);
   const approved = playbook.redTeamVerdict === 'APPROVED';
-  const pills: readonly { id: NodeId; label: string }[] = [
-    { id: 'engine/correlations', label: 'Pulse' },
-    { id: 'engine/indicators', label: specs.chart.status.label.replace(' ✓', '') },
-    { id: 'agents/news', label: 'News' },
-    { id: 'agents/macro', label: 'Macro' },
-    { id: 'agents/sentiment', label: 'Sentiment' },
-    { id: 'agents/strategist', label: `Strategist R${playbook.revisionRound}` },
-  ];
+
+  const pillBtnClass = (id: NodeId): string => {
+    const active = inspectorOpen && selectedNode === id;
+    return `px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+      active
+        ? 'bg-signal-engine/15 text-ink-primary ring-1 ring-signal-engine/50'
+        : 'text-ink-secondary hover:text-ink-primary hover:bg-canvas'
+    }`;
+  };
 
   return (
-    <div className="relative shrink-0 flex flex-wrap items-center gap-x-1 gap-y-1 px-5 py-2 border-b border-hairline bg-surface/75 text-[11px] font-mono">
+    <div className="shrink-0 flex flex-wrap items-center gap-x-1 gap-y-1 px-5 py-2 border-b border-hairline bg-surface/75 text-[11px] font-mono">
       {premarketRun.status === 'running' && (
         <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin text-signal-engine" />
       )}
-      {pills.map((pill, idx) => {
-        const active = inspectorOpen && selectedNode === pill.id;
-        return (
-          <span key={pill.id} className="inline-flex items-center">
-            <button
-              type="button"
-              onClick={() => onSelectNode(pill.id)}
-              className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
-                active
-                  ? 'bg-signal-engine/15 text-ink-primary ring-1 ring-signal-engine/50'
-                  : 'text-ink-secondary hover:text-ink-primary hover:bg-canvas'
-              }`}
-            >
-              {pill.label} <span className="text-emerald-400">✓</span>
-            </button>
-            {idx < pills.length - 1 && <span className="text-ink-muted">·</span>}
-          </span>
-        );
-      })}
+
+      <button
+        type="button"
+        onClick={() => onSelectNode('engine/correlations')}
+        className={pillBtnClass('engine/correlations')}
+      >
+        Pulse{' '}
+        <span className={metrics.anomalyAlert.detected ? 'text-amber-300' : 'text-emerald-400'}>
+          {metrics.anomalyAlert.detected ? '⚠' : '✓'}
+        </span>
+      </button>
+
       <span className="text-ink-muted">·</span>
+
+      <button
+        type="button"
+        onClick={() => onSelectNode('engine/indicators')}
+        className={pillBtnClass('engine/indicators')}
+      >
+        <span className={`font-semibold ${tfToneClass(bias.tfDirection)}`}>{bias.tfLabel}</span>
+      </button>
+
+      <span className="text-ink-muted">·</span>
+
+      <button
+        type="button"
+        onClick={() => onSelectNode('agents/news')}
+        className={pillBtnClass('agents/news')}
+      >
+        News: <span className={`font-semibold ${shortBiasClass(bias.newsBias)}`}>{bias.newsBias}</span>
+      </button>
+
+      <span className="text-ink-muted">·</span>
+
+      <button
+        type="button"
+        onClick={() => onSelectNode('agents/macro')}
+        className={pillBtnClass('agents/macro')}
+      >
+        {bias.macroBias !== null ? (
+          <>
+            Macro:{' '}
+            <span className={`font-semibold ${shortBiasClass(bias.macroBias)}`}>
+              {bias.macroBias}
+            </span>
+          </>
+        ) : (
+          <>
+            Macro <span className="text-emerald-400">✓</span>
+          </>
+        )}
+      </button>
+
+      <span className="text-ink-muted">·</span>
+
+      <button
+        type="button"
+        onClick={() => onSelectNode('agents/sentiment')}
+        className={pillBtnClass('agents/sentiment')}
+      >
+        Sentiment {playbook.sentimentMetrics.priceInScore}/100
+      </button>
+
+      <span className="text-ink-muted">·</span>
+
+      <button
+        type="button"
+        onClick={() => onSelectNode('agents/strategist')}
+        className={pillBtnClass('agents/strategist')}
+      >
+        Strategist R{playbook.revisionRound} <span className="text-emerald-400">✓</span>
+      </button>
+
+      <span className="text-ink-muted">·</span>
+
       <button
         type="button"
         onClick={() => onSelectNode('agents/red_team')}
@@ -95,20 +171,6 @@ export function CompactStatusBar({
           </button>
         )}
       </div>
-
-      {/* Centered bottom-border expand handle pill */}
-      {onShowPipeline && (
-        <button
-          type="button"
-          onClick={onShowPipeline}
-          title="Show Pipeline"
-          aria-label="Show Pipeline"
-          className="absolute left-1/2 -translate-x-1/2 -bottom-2.5 z-20 inline-flex items-center gap-1 px-2.5 h-4 rounded-full bg-surface border border-hairline hover:border-signal-engine/60 text-[9px] font-mono text-ink-muted hover:text-ink-primary shadow cursor-pointer transition-colors"
-        >
-          <span className="w-5 h-0.5 rounded-full bg-ink-muted/70" />
-          <ChevronDown className="w-2.5 h-2.5 text-signal-engine" />
-        </button>
-      )}
     </div>
   );
 }
