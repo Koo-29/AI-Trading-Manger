@@ -16,7 +16,14 @@ from ai_trading_manager.main import create_app
 def _isolate_test_settings(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Ensure local .env credentials never leak into offline pytest runs."""
     monkeypatch.setitem(Settings.model_config, "env_file", None)
-    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GEMINI_API_KEY", "LLM_API_KEY"):
+    for key in (
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+        "GEMINI_API_KEY",
+        "LLM_API_KEY",
+        "TWELVEDATA_API_KEY",
+        "TWELVEDATA_BASE_URL",
+    ):
         monkeypatch.delenv(key, raising=False)
     get_settings.cache_clear()
     yield

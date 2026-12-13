@@ -74,6 +74,13 @@ class StubMarketFeedClient(MarketFeedClient):
         )
         return bundle
 
+    async def fetch_spot_and_dxy(
+        self,
+        fallback_anchor_gold: Decimal | None = None,
+    ) -> tuple[Decimal, Decimal | None]:
+        self.fetch_calls += 1
+        return self.spot_price, self.dxy_price
+
 
 async def _make_isolated_db() -> tuple[async_sessionmaker[AsyncSession], AsyncEngine]:
     """Create an isolated in-memory SQLite engine & session factory."""
