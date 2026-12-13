@@ -57,6 +57,11 @@ class DailyPlaybook(TimestampMixin, Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Automated 04:43 MYT post-mortem outcome grading (pure Decimal R)
+    outcome: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    realized_r: Mapped[Decimal | None] = mapped_column(NUMERIC_MONEY, nullable=True)
+    graded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     reviews: Mapped[list["RedTeamReview"]] = relationship(
         back_populates="playbook",
         cascade="all, delete-orphan",

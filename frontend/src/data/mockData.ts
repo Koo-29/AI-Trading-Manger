@@ -1,6 +1,7 @@
 import type {
   EngineMetricsResponse,
   MatrixTimeframeRow,
+  PerformanceSummaryResponse,
   PlaybookStatus,
   PlaybookTodayResponse,
   ResonanceTierKey,
@@ -139,6 +140,43 @@ export const MOCK_REVIEW_HISTORY: ReviewHistory = {
       referenced_lesson_ids: [14],
       created_at: '2026-12-11T23:40:00Z',
     },
+  ],
+};
+
+export const EMPTY_LIVE_PERFORMANCE_SUMMARY: PerformanceSummaryResponse = {
+  symbol: 'XAU/USD',
+  winRate: '0.0',
+  totalTriggered: 0,
+  wins: 0,
+  losses: 0,
+  openOrExpired: 0,
+  noTradeCount: 0,
+  netR: '0.00',
+  avgWinR: '0.00',
+  guardrailSaves: 0,
+  equityCurve: [],
+};
+
+export const SAMPLE_PERFORMANCE_SUMMARY: PerformanceSummaryResponse = {
+  symbol: 'XAU/USD',
+  winRate: '62.5',
+  totalTriggered: 8,
+  wins: 5,
+  losses: 3,
+  openOrExpired: 0,
+  noTradeCount: 2,
+  netR: '5.15',
+  avgWinR: '1.63',
+  guardrailSaves: 6,
+  equityCurve: [
+    { date: '2026-12-02', playbookId: 35, outcome: 'WIN', tradeR: '1.45', cumulativeR: '1.45' },
+    { date: '2026-12-03', playbookId: 36, outcome: 'LOSS', tradeR: '-1.00', cumulativeR: '0.45' },
+    { date: '2026-12-04', playbookId: 37, outcome: 'WIN', tradeR: '1.80', cumulativeR: '2.25' },
+    { date: '2026-12-05', playbookId: 38, outcome: 'WIN', tradeR: '1.20', cumulativeR: '3.45' },
+    { date: '2026-12-08', playbookId: 39, outcome: 'LOSS', tradeR: '-1.00', cumulativeR: '2.45' },
+    { date: '2026-12-09', playbookId: 40, outcome: 'WIN', tradeR: '2.10', cumulativeR: '4.55' },
+    { date: '2026-12-10', playbookId: 41, outcome: 'LOSS', tradeR: '-1.00', cumulativeR: '3.55' },
+    { date: '2026-12-11', playbookId: 42, outcome: 'WIN', tradeR: '1.60', cumulativeR: '5.15' },
   ],
 };
 

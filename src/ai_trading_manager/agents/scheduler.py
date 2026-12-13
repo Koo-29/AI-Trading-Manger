@@ -21,6 +21,7 @@ from ai_trading_manager.engine.risk_engine import format_decimal_4
 from ai_trading_manager.engine.trigger_engine import is_spot_gold_weekend_closed
 from ai_trading_manager.schemas.agents import DailyReviewRequest, PremarketRunRequest
 from ai_trading_manager.schemas.dashboard import BotNotifyRequest
+from ai_trading_manager.schemas.market import OHLCVBar
 from ai_trading_manager.schemas.scheduler import SchedulerStatusResponse
 from ai_trading_manager.schemas.trigger import TriggerEvaluateRequest, TriggerEvaluateResponse
 from ai_trading_manager.services.dashboard_service import DashboardService
@@ -148,6 +149,7 @@ class WorkflowScheduler:
             actual_close = anchor_price
 
             feed = self._market_feed or MarketFeedClient()
+            intraday_bars: list[OHLCVBar] = []
             try:
                 bundle = await feed.fetch_market_bundle(fallback_anchor_gold=anchor_price)
                 xau_series = bundle.daily_assets.get("XAUUSD")
@@ -157,6 +159,7 @@ class WorkflowScheduler:
                     actual_high = latest_bar.high
                     actual_low = latest_bar.low
                     actual_close = latest_bar.close
+                intraday_bars = bundle.gold_15m_bars or bundle.gold_1h_bars
             except Exception:
                 logger.warning(
                     "Review job market feed failed; falling back to persisted playbook spot price."
@@ -177,7 +180,8 @@ class WorkflowScheduler:
                     actual_low=actual_low,
                     actual_close=actual_close,
                     notes="Scheduled 04:43 post-market automated review.",
-                )
+                ),
+                intraday_bars=intraday_bars,
             )
         self._last_review_at_utc = now
         self._last_error = None

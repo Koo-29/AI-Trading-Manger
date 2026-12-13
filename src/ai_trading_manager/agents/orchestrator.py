@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -22,6 +23,10 @@ from ai_trading_manager.db.models.enums import AgentType, PlaybookStatus
 from ai_trading_manager.db.repositories.workflow_repo import WorkflowRepository
 from ai_trading_manager.engine.correlations import analyze_market_pulse
 from ai_trading_manager.engine.indicators import analyze_multi_timeframe_chart
+from ai_trading_manager.engine.outcome_grader import (
+    OutcomeGradeInput,
+    grade_playbook_outcome,
+)
 from ai_trading_manager.engine.risk_engine import (
     RiskCalibrationInput,
     RiskCalibrationResult,
@@ -37,6 +42,7 @@ from ai_trading_manager.schemas.agents import (
     RedTeamAuditOutput,
     StrategistPlaybookOutput,
 )
+from ai_trading_manager.schemas.market import OHLCVBar
 from ai_trading_manager.services.economic_calendar import (
     EconomicCalendarClient,
     format_events_for_prompt,
@@ -461,8 +467,12 @@ class AgentOrchestrator:
             telegram_dispatched=telegram_dispatched,
         )
 
-    async def run_daily_review(self, request: DailyReviewRequest) -> DailyReviewResponse:
-        """Execute next-day Reviewer post-mortem, persist Lessons Learned, and mark REVIEWED."""
+    async def run_daily_review(
+        self,
+        request: DailyReviewRequest,
+        intraday_bars: Sequence[OHLCVBar] = (),
+    ) -> DailyReviewResponse:
+        """Execute next-day Reviewer post-mortem, grade outcome, and mark REVIEWED."""
         playbook = (
             await self._repo.get_playbook_by_id(request.playbook_id)
             if request.playbook_id is not None
@@ -487,6 +497,31 @@ class AgentOrchestrator:
             )
 
         trigger_events = await self._repo.list_trigger_events(playbook.id)
+        invalidation = playbook.invalidation_level or (
+            playbook.spot_price - (playbook.atr_value or Decimal("18.4500"))
+        )
+        grade_result = grade_playbook_outcome(
+            OutcomeGradeInput(
+                breakout_price=playbook.breakout_price,
+                target_price=playbook.target_price,
+                invalidation_level=invalidation,
+                triggers=trigger_events,
+                intraday_bars=intraday_bars,
+                actual_high=request.actual_high,
+                actual_low=request.actual_low,
+                actual_close=request.actual_close,
+            )
+        )
+        await self._repo.save_playbook_grade(
+            playbook=playbook,
+            outcome=grade_result.outcome,
+            realized_r=grade_result.realized_r,
+            graded_at=grade_result.graded_at,
+        )
+        realized_r_str = (
+            f"{grade_result.realized_r:.2f}" if grade_result.realized_r is not None else None
+        )
+
         review_out, llm_mode = await run_reviewer_agent(
             llm=self._llm,
             playbook=playbook,
@@ -519,6 +554,8 @@ class AgentOrchestrator:
                 "sizing_assessment": review_out.sizing_assessment,
                 "execution_deviation": review_out.execution_deviation,
                 "psychological_biases": review_out.psychological_biases,
+                "outcome": grade_result.outcome.value,
+                "realized_r": realized_r_str,
                 "created_lesson_ids": [rule.id for rule in created_rules],
                 "top_lesson": created_rules[0].rule_text if created_rules else "",
             },
@@ -535,4 +572,6 @@ class AgentOrchestrator:
             psychological_biases=review_out.psychological_biases,
             lessons_created=review_out.new_lessons,
             created_lesson_ids=[rule.id for rule in created_rules],
+            outcome=grade_result.outcome.value,
+            realized_r=realized_r_str,
         )

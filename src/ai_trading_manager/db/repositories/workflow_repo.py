@@ -4,11 +4,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from ai_trading_manager.db.models.enums import AgentType, PlaybookStatus, RedTeamVerdict
+from ai_trading_manager.db.models.enums import (
+    AgentType,
+    PlaybookOutcome,
+    PlaybookStatus,
+    RedTeamVerdict,
+)
 from ai_trading_manager.db.models.workflow import (
     AgentAnalysisReport,
     DailyPlaybook,
@@ -551,3 +557,51 @@ class WorkflowRepository:
         for rule in created:
             await self._session.refresh(rule)
         return created
+
+    async def save_playbook_grade(
+        self,
+        playbook: DailyPlaybook,
+        outcome: PlaybookOutcome,
+        realized_r: Decimal | None,
+        graded_at: datetime,
+    ) -> DailyPlaybook:
+        """Persist deterministic graded outcome, realized R, and graded timestamp."""
+        playbook.outcome = outcome.value
+        playbook.realized_r = realized_r
+        playbook.graded_at = graded_at
+        await self._session.commit()
+        await self._session.refresh(playbook)
+        return playbook
+
+    async def list_playbooks_for_analytics(self, symbol: str = "XAUUSD") -> list[DailyPlaybook]:
+        """List all playbooks chronologically with eager-loaded triggers."""
+        stmt = (
+            select(DailyPlaybook)
+            .where(DailyPlaybook.symbol == symbol)
+            .options(selectinload(DailyPlaybook.triggers))
+            .order_by(DailyPlaybook.trading_date.asc(), DailyPlaybook.id.asc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def count_guardrail_saves(self, symbol: str = "XAUUSD") -> int:
+        """Count Red Team rejections + risk-reduction/invalidation guardrail triggers."""
+        rejected_stmt = (
+            select(func.count(RedTeamReview.id))
+            .join(DailyPlaybook, RedTeamReview.playbook_id == DailyPlaybook.id)
+            .where(
+                DailyPlaybook.symbol == symbol,
+                RedTeamReview.verdict == RedTeamVerdict.REJECTED,
+            )
+        )
+        guardrail_trigger_stmt = (
+            select(func.count(TriggerEvent.id))
+            .join(DailyPlaybook, TriggerEvent.playbook_id == DailyPlaybook.id)
+            .where(
+                DailyPlaybook.symbol == symbol,
+                TriggerEvent.scenario_code.in_(("HEDGE", "PRE_EVENT_HEDGE", "C")),
+            )
+        )
+        rejected_count = int((await self._session.execute(rejected_stmt)).scalar_one() or 0)
+        trigger_count = int((await self._session.execute(guardrail_trigger_stmt)).scalar_one() or 0)
+        return rejected_count + trigger_count

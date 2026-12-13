@@ -53,6 +53,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
   const {
     metrics,
     playbook,
+    performance,
     reviewHistory,
     schedulerStatus,
     selectedNode,
@@ -89,6 +90,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
           <AnalyticsReviewView
             metrics={metrics}
             playbook={playbook}
+            performance={performance}
             reviewHistory={reviewHistory}
           />
         </main>

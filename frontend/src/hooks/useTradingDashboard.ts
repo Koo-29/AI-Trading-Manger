@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import { MOCK_ENGINE_METRICS, MOCK_PLAYBOOK_TODAY, MOCK_REVIEW_HISTORY } from '../data/mockData';
+import {
+  EMPTY_LIVE_PERFORMANCE_SUMMARY,
+  MOCK_ENGINE_METRICS,
+  MOCK_PLAYBOOK_TODAY,
+  MOCK_REVIEW_HISTORY,
+} from '../data/mockData';
 import type {
   EngineMetricsResponse,
   LessonRule,
   NodeId,
   NotifyResult,
+  PerformanceSummaryResponse,
   PlaybookTodayResponse,
   PremarketRunState,
   RedTeamReviewRecord,
@@ -34,6 +40,7 @@ async function fetchReviewHistory(playbookId: number): Promise<ReviewHistory> {
 interface UseTradingDashboardReturn {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
+  readonly performance: PerformanceSummaryResponse;
   readonly reviewHistory: ReviewHistory;
   readonly schedulerStatus: SchedulerStatusResponse | null;
   readonly selectedNode: NodeId;
@@ -50,6 +57,9 @@ interface UseTradingDashboardReturn {
 export function useTradingDashboard(): UseTradingDashboardReturn {
   const [metrics, setMetrics] = useState<EngineMetricsResponse>(MOCK_ENGINE_METRICS);
   const [playbook, setPlaybook] = useState<PlaybookTodayResponse>(MOCK_PLAYBOOK_TODAY);
+  const [performance, setPerformance] = useState<PerformanceSummaryResponse>(
+    EMPTY_LIVE_PERFORMANCE_SUMMARY,
+  );
   const [reviewHistory, setReviewHistory] = useState<ReviewHistory>(MOCK_REVIEW_HISTORY);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusResponse | null>(null);
   const [selectedNode, setSelectedNode] = useState<NodeId>('engine/risk');
@@ -86,11 +96,18 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
         if (schedulerRes !== null && schedulerRes.ok) {
           schedulerJson = (await schedulerRes.json()) as SchedulerStatusResponse;
         }
-        const historyJson = await fetchReviewHistory(playbookJson.playbookId);
+        const [historyJson, performanceJson] = await Promise.all([
+          fetchReviewHistory(playbookJson.playbookId),
+          fetchJsonOr<PerformanceSummaryResponse>(
+            '/api/v1/analytics/performance',
+            EMPTY_LIVE_PERFORMANCE_SUMMARY,
+          ),
+        ]);
 
         if (!isCancelled?.()) {
           setPlaybook(playbookJson);
           setMetrics(metricsJson);
+          setPerformance(performanceJson);
           setReviewHistory(historyJson);
           if (schedulerJson !== null) {
             setSchedulerStatus(schedulerJson);
@@ -203,6 +220,7 @@ export function useTradingDashboard(): UseTradingDashboardReturn {
   return {
     metrics,
     playbook,
+    performance,
     reviewHistory,
     schedulerStatus,
     selectedNode,

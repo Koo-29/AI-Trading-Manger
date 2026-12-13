@@ -12,7 +12,7 @@ from ai_trading_manager.bot.notifier import (
     format_trigger_alert_message,
 )
 from ai_trading_manager.core.config import Settings, get_settings
-from ai_trading_manager.db.models.enums import AgentType
+from ai_trading_manager.db.models.enums import AgentType, PlaybookStatus
 from ai_trading_manager.db.models.workflow import (
     AgentAnalysisReport,
     DailyPlaybook,
@@ -23,6 +23,11 @@ from ai_trading_manager.db.models.workflow import (
 from ai_trading_manager.db.repositories.workflow_repo import WorkflowRepository
 from ai_trading_manager.engine.correlations import analyze_market_pulse
 from ai_trading_manager.engine.indicators import analyze_multi_timeframe_chart
+from ai_trading_manager.engine.outcome_grader import (
+    OutcomeGradeInput,
+    aggregate_performance_metrics,
+    grade_playbook_outcome,
+)
 from ai_trading_manager.engine.risk_engine import (
     RiskCalibrationInput,
     RiskCalibrationResult,
@@ -40,8 +45,10 @@ from ai_trading_manager.schemas.dashboard import (
     BotNotifyResponse,
     CrossAssetQuoteDTO,
     EngineMetricsResponse,
+    EquityCurvePointDTO,
     LessonRuleResponse,
     MacroMetricsDTO,
+    PerformanceSummaryResponse,
     PlaybookTodayResponse,
     PriceLadderDTO,
     ReviewerSummaryDTO,
@@ -889,4 +896,64 @@ class DashboardService:
             events=[self._to_trigger_dto(item) for item in saved_events],
             telegram_dispatched=telegram_dispatched,
             telegram_mode=telegram_mode,
+        )
+
+    async def get_performance_analytics(self, symbol: str = "XAUUSD") -> PerformanceSummaryResponse:
+        """Backfill ungraded historical playbooks and return deterministic R performance."""
+        now_utc = datetime.now(UTC)
+        today_utc = now_utc.date()
+        playbooks = await self._repo.list_playbooks_for_analytics(symbol=symbol)
+
+        for pb in playbooks:
+            should_backfill = pb.outcome is None and (
+                pb.status == PlaybookStatus.REVIEWED or pb.trading_date < today_utc
+            )
+            if not should_backfill:
+                continue
+            invalidation = pb.invalidation_level or (
+                pb.spot_price - (pb.atr_value or Decimal("18.4500"))
+            )
+            grade = grade_playbook_outcome(
+                OutcomeGradeInput(
+                    breakout_price=pb.breakout_price,
+                    target_price=pb.target_price,
+                    invalidation_level=invalidation,
+                    triggers=pb.triggers,
+                ),
+                now_utc=now_utc,
+            )
+            await self._repo.save_playbook_grade(
+                playbook=pb,
+                outcome=grade.outcome,
+                realized_r=grade.realized_r,
+                graded_at=grade.graded_at,
+            )
+
+        guardrail_saves = await self._repo.count_guardrail_saves(symbol=symbol)
+        agg = aggregate_performance_metrics(
+            playbooks=playbooks,
+            guardrail_saves=guardrail_saves,
+            symbol="XAU/USD" if symbol == "XAUUSD" else symbol,
+        )
+        return PerformanceSummaryResponse(
+            symbol=agg.symbol,
+            win_rate=agg.win_rate,
+            total_triggered=agg.total_triggered,
+            wins=agg.wins,
+            losses=agg.losses,
+            open_or_expired=agg.open_or_expired,
+            no_trade_count=agg.no_trade_count,
+            net_r=agg.net_r,
+            avg_win_r=agg.avg_win_r,
+            guardrail_saves=agg.guardrail_saves,
+            equity_curve=[
+                EquityCurvePointDTO(
+                    date=pt.trading_date,
+                    playbook_id=pt.playbook_id,
+                    outcome=pt.outcome,
+                    trade_r=pt.trade_r,
+                    cumulative_r=pt.cumulative_r,
+                )
+                for pt in agg.equity_curve
+            ],
         )

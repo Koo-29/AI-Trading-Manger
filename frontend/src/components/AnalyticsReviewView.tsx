@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { AlertTriangle, Award, Bell, BookOpen, CheckCircle2, Layers, Shield } from 'lucide-react';
 import { MOCK_PLAYBOOK_TODAY } from '../data/mockData';
 import { isoDateClock, toPlotNumber } from '../lib/decimal';
+import { PerformanceStrip } from './PerformanceStrip';
 import type {
   EngineMetricsResponse,
   MatrixTimeframeRow,
+  PerformanceSummaryResponse,
   PlaybookTodayResponse,
   ResonanceTierKey,
   ResonanceTierSummary,
@@ -13,8 +16,11 @@ import type {
 export interface AnalyticsReviewViewProps {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
+  readonly performance: PerformanceSummaryResponse;
   readonly reviewHistory: ReviewHistory;
 }
+
+const DEFAULT_LOG_LIMIT = 5;
 
 const CANONICAL_TIERS: readonly { key: ResonanceTierKey; label: string }[] = [
   { key: 'MACRO_BIAS', label: 'Macro Bias (1w – 1d)' },
@@ -129,14 +135,30 @@ function divergenceBadge(div: MatrixTimeframeRow['divergence']): {
 export function AnalyticsReviewView({
   metrics,
   playbook,
+  performance,
   reviewHistory,
 }: AnalyticsReviewViewProps): JSX.Element {
+  const [showAllLessons, setShowAllLessons] = useState<boolean>(false);
+  const [showAllTriggers, setShowAllTriggers] = useState<boolean>(false);
   const { rows, tiers, confluenceSummary } = extractMatrixData(playbook);
   const bullishTotal = rows.filter((r) => r.bullish).length;
   const activeDivRows = rows.filter((r) => r.divergence !== 'NONE');
 
+  const visibleLessons = showAllLessons
+    ? reviewHistory.lessons
+    : reviewHistory.lessons.slice(0, DEFAULT_LOG_LIMIT);
+  const hiddenLessonsCount = Math.max(0, reviewHistory.lessons.length - DEFAULT_LOG_LIMIT);
+
+  const visibleTriggers = showAllTriggers
+    ? reviewHistory.triggers
+    : reviewHistory.triggers.slice(0, DEFAULT_LOG_LIMIT);
+  const hiddenTriggersCount = Math.max(0, reviewHistory.triggers.length - DEFAULT_LOG_LIMIT);
+
   return (
     <section className="flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-canvas px-5 md:px-6 py-5 space-y-6">
+      {/* Top Manager Signal Performance Strip & Cumulative R Curve */}
+      <PerformanceStrip performance={performance} />
+
       {/* Top Analytics Summary Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -316,30 +338,41 @@ export function AnalyticsReviewView({
                 No persisted LessonLearnedRule records yet — scheduled Reviewer runs daily at 04:43 MYT.
               </p>
             ) : (
-              reviewHistory.lessons.map((lesson) => (
-                <article
-                  key={lesson.id}
-                  className="rounded-lg bg-canvas border border-hairline px-3.5 py-3 flex items-start justify-between gap-3"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-mono text-amber-300">
-                        {lesson.category}
-                      </span>
-                      <span className="text-[11px] font-mono text-ink-muted">
-                        Rule #{lesson.id} · {isoDateClock(lesson.created_at)}
+              <>
+                {visibleLessons.map((lesson) => (
+                  <article
+                    key={lesson.id}
+                    className="rounded-lg bg-canvas border border-hairline px-3.5 py-3 flex items-start justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-mono text-amber-300">
+                          {lesson.category}
+                        </span>
+                        <span className="text-[11px] font-mono text-ink-muted">
+                          Rule #{lesson.id} · {isoDateClock(lesson.created_at)}
+                        </span>
+                      </div>
+                      <p className="text-xs font-mono text-ink-primary">{lesson.rule_text}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span className="text-[10px] font-mono text-ink-muted block">Weight</span>
+                      <span className="text-xs font-mono font-bold text-emerald-400">
+                        {lesson.confidence_weight}/5
                       </span>
                     </div>
-                    <p className="text-xs font-mono text-ink-primary">{lesson.rule_text}</p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <span className="text-[10px] font-mono text-ink-muted block">Weight</span>
-                    <span className="text-xs font-mono font-bold text-emerald-400">
-                      {lesson.confidence_weight}/5
-                    </span>
-                  </div>
-                </article>
-              ))
+                  </article>
+                ))}
+                {hiddenLessonsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllLessons((prev) => !prev)}
+                    className="w-full py-1.5 rounded-md bg-canvas border border-hairline hover:border-signal-engine/60 text-xs font-mono text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
+                  >
+                    {showAllLessons ? 'Show Less' : `Show More (+${hiddenLessonsCount})`}
+                  </button>
+                )}
+              </>
             )}
           </div>
 
@@ -411,7 +444,7 @@ export function AnalyticsReviewView({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {reviewHistory.triggers.map((ev) => {
+              {visibleTriggers.map((ev) => {
                 const isDanger = ev.scenario_code === 'C' || ev.direction === 'FLAT';
                 return (
                   <article
@@ -457,6 +490,15 @@ export function AnalyticsReviewView({
                   </article>
                 );
               })}
+              {hiddenTriggersCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllTriggers((prev) => !prev)}
+                  className="w-full py-1.5 rounded-md bg-canvas border border-hairline hover:border-signal-engine/60 text-xs font-mono text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
+                >
+                  {showAllTriggers ? 'Show Less' : `Show More (+${hiddenTriggersCount})`}
+                </button>
+              )}
             </div>
           )}
         </div>
