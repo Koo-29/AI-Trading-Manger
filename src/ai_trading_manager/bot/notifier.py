@@ -1,5 +1,6 @@
 """Async Telegram Bot notification formatter and dispatcher (Bot API via httpx)."""
 
+import html
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,7 +30,7 @@ _DIRECTION_MAP: dict[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class TelegramDispatchResult:
-    """Result of sending a Markdown message via Telegram Bot API or dry-run mode."""
+    """Result of sending an HTML message via Telegram Bot API or dry-run mode."""
 
     dispatched: bool
     mode: Literal["telegram", "dry_run"]
@@ -55,6 +56,11 @@ def _compute_tp1(entry: Decimal, tp2: Decimal) -> Decimal:
     return ((entry + tp2) / Decimal("2")).quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
 
 
+def _esc(text: str) -> str:
+    """Escape dynamic text cleanly for Telegram HTML parse mode."""
+    return html.escape(text, quote=False)
+
+
 def format_playbook_briefing_message(
     playbook_id: int,
     symbol: str,
@@ -69,7 +75,7 @@ def format_playbook_briefing_message(
     dxy_hedge_threshold: str = "105.2000",
     high_impact_events: Sequence[EconomicEvent] | None = None,
 ) -> str:
-    """Format Today's Playbook summary as an actionable MT4/MT5 Telegram ticket."""
+    """Format Today's Playbook summary as an HTML tap-to-copy MT5 execution ticket."""
     oz_dec = _safe_decimal(max_position_size)
     lots_str = format_lots(oz_dec)
     oz_2 = format_oz_2(oz_dec)
@@ -78,84 +84,106 @@ def format_playbook_briefing_message(
     half_lots = format_lots(half_oz)
     half_oz_2 = format_oz_2(half_oz)
 
+    sl_safe = _esc(invalidation_level)
+    dxy_safe = _esc(dxy_hedge_threshold)
+
     lines: list[str] = []
     if high_impact_events:
-        lines.append("⚠️ *USD HIGH-IMPACT EVENT TODAY — 50% SIZE CAP ACTIVE*")
+        lines.append("⚠️ <b>USD HIGH-IMPACT EVENT TODAY — 50% SIZE CAP ACTIVE</b>")
         for event in high_impact_events:
             myt_time = event.scheduled_at_myt.strftime("%H:%M MYT")
             fc = event.forecast or "N/A"
             prev = event.previous or "N/A"
-            lines.append(f"• `{myt_time}` · {event.title} (`Forecast: {fc}`, `Prev: {prev}`)")
+            lines.append(
+                f"• <code>{_esc(myt_time)}</code> · {_esc(event.title)} "
+                f"(Forecast: <code>{_esc(fc)}</code>, Prev: <code>{_esc(prev)}</code>)"
+            )
         lines.append("")
 
     lines.extend(
         [
-            f"*AI Trading Manager · {symbol} Playbook #{playbook_id}*",
-            f"Status: `{status}`",
+            f"<b>AI Trading Manager · {_esc(symbol)} Playbook #{playbook_id}</b>",
+            f"Status: <code>{_esc(status)}</code>",
         ]
     )
     if spot_price is not None:
-        lines.append(f"Spot: `{spot_price}`")
+        lines.append(f"Spot: <code>{_esc(spot_price)}</code>")
 
     lines.extend(
         [
-            f"Stop Loss (硬止损): `{invalidation_level}`",
-            f"Max Size: `{lots_str} Lots ({oz_2} oz)`",
+            f"Volume (Max): <code>{lots_str}</code> Lots ({oz_2} oz)",
+            f"Stop Loss (硬止损): <code>{sl_safe}</code>",
         ]
     )
 
     if breakout_price is not None and target_price is not None:
+        bo_safe = _esc(breakout_price)
+        tp2_safe = _esc(target_price)
         tp1_a = _compute_tp1(_safe_decimal(breakout_price), _safe_decimal(target_price))
         lines.extend(
             [
                 "",
-                "*[A] Breakout · BUY (做多)*",
-                f"Entry Zone: `>= {breakout_price}`",
-                f"Stop Loss (SL): `{invalidation_level}`",
-                f"TP1: `{tp1_a:.4f}` | TP2: `{target_price}`",
+                "<b>[A] Breakout · BUY STOP (做多)</b>",
+                f"Volume: <code>{lots_str}</code> Lots ({oz_2} oz)",
+                f"Price: <code>{bo_safe}</code>",
+                f"Stop Loss: <code>{sl_safe}</code>",
+                f"TP1: <code>{tp1_a:.4f}</code>",
+                f"TP2: <code>{tp2_safe}</code>",
             ]
         )
 
     if pullback_low is not None and pullback_high is not None:
+        pb_low_safe = _esc(pullback_low)
+        pb_high_safe = _esc(pullback_high)
         lines.extend(
             [
                 "",
-                "*[B] Pullback · BUY (做多)*",
-                f"Entry Zone: `{pullback_low} – {pullback_high}`",
-                f"Stop Loss (SL): `{invalidation_level}`",
+                "<b>[B] Pullback · BUY LIMIT (做多)</b>",
+                f"Volume: <code>{lots_str}</code> Lots ({oz_2} oz)",
+                f"Price: <code>{pb_high_safe}</code> "
+                f"(Zone: <code>{pb_low_safe}</code> – <code>{pb_high_safe}</code>)",
+                f"Stop Loss: <code>{sl_safe}</code>",
             ]
         )
         if breakout_price is not None and target_price is not None:
-            lines.append(f"TP1: `{breakout_price}` | TP2: `{target_price}`")
+            lines.extend(
+                [
+                    f"TP1: <code>{_esc(breakout_price)}</code>",
+                    f"TP2: <code>{_esc(target_price)}</code>",
+                ]
+            )
 
     lines.append(
-        f"Hedge: `DXY > {dxy_hedge_threshold}` → CLOSE 50% / 减半仓位 "
-        f"(`Target Cap: {half_lots} Lots ({half_oz_2} oz)`)"
+        f"Hedge: DXY &gt; <code>{dxy_safe}</code> → CLOSE 50% / 减半仓位 "
+        f"· Target Cap: <code>{half_lots}</code> Lots ({half_oz_2} oz)"
     )
     return "\n".join(lines)
 
 
 def format_trigger_alert_message(symbol: str, match: TriggerMatch) -> str:
-    """Format a real-time 24/7 Trigger Event MT4/MT5 ticket alert in Markdown."""
+    """Format a real-time 24/7 Trigger Event MT5 ticket alert in Telegram HTML."""
     mt5_direction = _format_direction_mt5(match.direction)
     lots_str = format_lots(match.max_position_size)
     oz_2 = format_oz_2(match.max_position_size)
-    size_label = "Target Cap" if match.direction in {"REDUCE", "FLAT"} else "Max Size"
+    size_label = "Target Cap" if match.direction in {"REDUCE", "FLAT"} else "Volume"
 
     if match.scenario_code == "PRE_EVENT_HEDGE":
-        header = f"⏰ *Pre-Event Risk Alert · {symbol}* (`PRE_EVENT_HEDGE`)"
+        header = f"⏰ <b>Pre-Event Risk Alert · {_esc(symbol)}</b> (<code>PRE_EVENT_HEDGE</code>)"
     else:
-        header = f"🚨 *Trigger Alert · {symbol}* (`Scenario {match.scenario_code}`)"
+        header = (
+            f"🚨 <b>Trigger Alert · {_esc(symbol)}</b> "
+            f"(<code>Scenario {_esc(match.scenario_code)}</code>)"
+        )
 
     lines = [
         header,
-        f"Action: *{mt5_direction}*",
-        f"Spot Price: `{match.trigger_price:.4f}`"
+        f"Action: <b>{_esc(mt5_direction)}</b>",
+        f"{size_label}: <code>{lots_str}</code> Lots ({oz_2} oz)",
+        f"Spot Price: <code>{match.trigger_price:.4f}</code>"
         if match.scenario_code == "PRE_EVENT_HEDGE"
-        else f"Trigger Price: `{match.trigger_price:.4f}`",
-        f"Stop Loss (硬止损): `{match.invalidation_level:.4f}`",
-        f"{size_label}: `{lots_str} Lots ({oz_2} oz)`",
-        f"Rule: `{match.rule_matched}`",
+        else f"Price: <code>{match.trigger_price:.4f}</code>",
+        f"Stop Loss (硬止损): <code>{match.invalidation_level:.4f}</code>",
+        f"Rule: {_esc(match.rule_matched)}",
     ]
     if match.scenario_code == "PRE_EVENT_HEDGE":
         lines.append("⚠️ Tighten Stop Loss or cut exposure 50% ahead of USD High-Impact release.")
@@ -178,7 +206,7 @@ class TelegramNotifier:
         self._timeout = timeout_seconds
 
     async def send_message(self, text: str) -> TelegramDispatchResult:
-        """Send a Markdown message to Telegram or validate in dry-run mode."""
+        """Send an HTML message to Telegram or validate in dry-run mode."""
         now_utc = datetime.now(UTC)
         if not self._bot_token or not self._chat_id:
             return TelegramDispatchResult(
@@ -192,7 +220,7 @@ class TelegramNotifier:
         payload = {
             "chat_id": self._chat_id,
             "text": text,
-            "parse_mode": "Markdown",
+            "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
 

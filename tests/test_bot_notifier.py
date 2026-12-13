@@ -1,4 +1,4 @@
-"""Offline unit tests for TelegramNotifier and Markdown message formatters."""
+"""Offline unit tests for TelegramNotifier and HTML tap-to-copy MT5 formatters."""
 
 import json
 from decimal import Decimal
@@ -62,16 +62,33 @@ async def test_notifier_live_dispatch_with_mock_transport() -> None:
         pullback_high="2732.0000",
         dxy_hedge_threshold="105.2000",
     )
-    assert "Stop Loss (硬止损): `2718.5000`" in briefing
-    assert "Max Size: `0.32 Lots (32.24 oz)`" in briefing
-    assert "*[A] Breakout · BUY (做多)*" in briefing
-    assert "Entry Zone: `>= 2748.0000`" in briefing
-    assert "Stop Loss (SL): `2718.5000`" in briefing
-    assert "TP1: `2761.5000` | TP2: `2775.0000`" in briefing
-    assert "*[B] Pullback · BUY (做多)*" in briefing
-    assert "Entry Zone: `2728.4000 – 2732.0000`" in briefing
-    assert "TP1: `2748.0000` | TP2: `2775.0000`" in briefing
-    assert "Target Cap: 0.16 Lots (16.12 oz)" in briefing
+    assert "Stop Loss (硬止损): `2718.5000`" not in briefing
+    assert "Stop Loss (硬止损): <code>2718.5000</code>" in briefing
+    assert "Volume (Max): <code>0.32</code> Lots (32.24 oz)" in briefing
+    assert "<b>[A] Breakout · BUY STOP (做多)</b>" in briefing
+    assert "Volume: <code>0.32</code> Lots (32.24 oz)" in briefing
+    assert "Price: <code>2748.0000</code>" in briefing
+    assert "Stop Loss: <code>2718.5000</code>" in briefing
+    assert "TP1: <code>2761.5000</code>" in briefing
+    assert "TP2: <code>2775.0000</code>" in briefing
+    assert "<b>[B] Pullback · BUY LIMIT (做多)</b>" in briefing
+    assert (
+        "Price: <code>2732.0000</code> (Zone: <code>2728.4000</code> – <code>2732.0000</code>)"
+    ) in briefing
+    assert "TP1: <code>2748.0000</code>" in briefing
+    assert "Target Cap: <code>0.16</code> Lots (16.12 oz)" in briefing
+
+    # Verify iOS MT5 order inside Scenario A: Volume -> Price -> Stop Loss -> TP1 -> TP2
+    a_start = briefing.index("<b>[A] Breakout · BUY STOP (做多)</b>")
+    b_start = briefing.index("<b>[B] Pullback · BUY LIMIT (做多)</b>")
+    a_block = briefing[a_start:b_start]
+    assert (
+        a_block.index("Volume:")
+        < a_block.index("Price:")
+        < a_block.index("Stop Loss:")
+        < a_block.index("TP1:")
+        < a_block.index("TP2:")
+    )
 
     result = await notifier.send_message(text)
     assert result.dispatched is True
@@ -80,10 +97,16 @@ async def test_notifier_live_dispatch_with_mock_transport() -> None:
     body = captured["body"]
     assert isinstance(body, dict)
     assert body["chat_id"] == "-100999888"
-    assert "Action: *BUY (做多)*" in body["text"]
-    assert "2748.0000" in body["text"]
-    assert "Stop Loss (硬止损): `2718.5000`" in body["text"]
-    assert "Max Size: `0.41 Lots (41.07 oz)`" in body["text"]
+    assert body["parse_mode"] == "HTML"
+    assert "Action: <b>BUY (做多)</b>" in body["text"]
+    assert "Volume: <code>0.41</code> Lots (41.07 oz)" in body["text"]
+    assert "Price: <code>2748.0000</code>" in body["text"]
+    assert "Stop Loss (硬止损): <code>2718.5000</code>" in body["text"]
+    assert (
+        body["text"].index("Volume:")
+        < body["text"].index("Price:")
+        < body["text"].index("Stop Loss")
+    )
 
 
 def test_trigger_alert_mt5_directions_for_short_reduce_and_flat() -> None:
@@ -98,8 +121,8 @@ def test_trigger_alert_mt5_directions_for_short_reduce_and_flat() -> None:
         rule_matched="Bearish break",
     )
     short_msg = format_trigger_alert_message("XAU/USD", short_match)
-    assert "Action: *SELL (做空)*" in short_msg
-    assert "Max Size: `0.50 Lots (50.00 oz)`" in short_msg
+    assert "Action: <b>SELL (做空)</b>" in short_msg
+    assert "Volume: <code>0.50</code> Lots (50.00 oz)" in short_msg
 
     hedge_match = TriggerMatch(
         playbook_id=2,
@@ -108,11 +131,12 @@ def test_trigger_alert_mt5_directions_for_short_reduce_and_flat() -> None:
         trigger_price=Decimal("2742.8500"),
         invalidation_level=Decimal("2718.5000"),
         max_position_size=Decimal("16.1177"),
-        rule_matched="DXY > 105.2000",
+        rule_matched="DXY > 105.2000 & Rising",
     )
     hedge_msg = format_trigger_alert_message("XAU/USD", hedge_match)
-    assert "Action: *CLOSE 50% / 减半仓位 (Hedge)*" in hedge_msg
-    assert "Target Cap: `0.16 Lots (16.12 oz)`" in hedge_msg
+    assert "Action: <b>CLOSE 50% / 减半仓位 (Hedge)</b>" in hedge_msg
+    assert "Target Cap: <code>0.16</code> Lots (16.12 oz)" in hedge_msg
+    assert "DXY &gt; 105.2000 &amp; Rising" in hedge_msg
 
     flat_match = TriggerMatch(
         playbook_id=2,
@@ -121,12 +145,13 @@ def test_trigger_alert_mt5_directions_for_short_reduce_and_flat() -> None:
         trigger_price=Decimal("2718.0000"),
         invalidation_level=Decimal("2718.5000"),
         max_position_size=Decimal("0.0000"),
-        rule_matched="Hard stop hit",
+        rule_matched="Hard stop hit < 2718.5000",
     )
     flat_msg = format_trigger_alert_message("XAU/USD", flat_match)
-    assert "Action: *CLOSE ALL / 全部平仓 (Stop Out)*" in flat_msg
-    assert "Target Cap: `0.00 Lots (0.00 oz)`" in flat_msg
-    assert "Stop Loss (硬止损): `2718.5000`" in flat_msg
+    assert "Action: <b>CLOSE ALL / 全部平仓 (Stop Out)</b>" in flat_msg
+    assert "Target Cap: <code>0.00</code> Lots (0.00 oz)" in flat_msg
+    assert "Stop Loss (硬止损): <code>2718.5000</code>" in flat_msg
+    assert "Hard stop hit &lt; 2718.5000" in flat_msg
 
 
 @pytest.mark.asyncio
