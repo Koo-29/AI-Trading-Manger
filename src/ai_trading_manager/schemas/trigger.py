@@ -6,7 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-TriggerScenarioCode = Literal["A", "B", "C", "HEDGE", "INVALIDATION"]
+from ai_trading_manager.schemas.calendar import EconomicEvent
+
+TriggerScenarioCode = Literal["A", "B", "C", "HEDGE", "INVALIDATION", "PRE_EVENT_HEDGE"]
 TriggerDirection = Literal["LONG", "SHORT", "REDUCE", "FLAT"]
 
 
@@ -29,6 +31,10 @@ class TriggerEvaluationInput(BaseModel):
     cooldown_seconds: int = 900
     single_fire_per_playbook: bool = True
     respect_weekend_closure: bool = True
+    upcoming_high_impact_events: list[EconomicEvent] = Field(default_factory=list)
+    pre_event_alert_minutes: int = 30
+    whipsaw_lockout_before_minutes: int = 15
+    whipsaw_lockout_after_minutes: int = 15
     evaluated_at: datetime
 
 
