@@ -43,33 +43,38 @@ def _build_yahoo_payload(symbol: str, closes: list[float], step_hours: int = 24)
 def _build_twelvedata_series(
     *,
     count: int,
-    step_hours: int,
+    step_minutes: int,
     start_price: Decimal,
     step_delta: Decimal,
+    weekdays_only: bool = False,
 ) -> dict[str, Any]:
-    start = datetime(2026, 8, 1, tzinfo=UTC)
+    start = datetime(2025, 1, 6, 0, 0, tzinfo=UTC)
     values: list[dict[str, str]] = []
-    for i in range(count):
-        ts = start + timedelta(hours=step_hours * i)
-        close_px = start_price + (step_delta * Decimal(i))
-        open_px = close_px - Decimal("0.8000")
-        high_px = close_px + Decimal("4.5000")
-        low_px = open_px - Decimal("3.5000")
-        dt_fmt = "%Y-%m-%d" if step_hours >= 24 else "%Y-%m-%d %H:%M:%S"
-        values.append(
-            {
-                "datetime": ts.strftime(dt_fmt),
-                "open": f"{open_px:.4f}",
-                "high": f"{high_px:.4f}",
-                "low": f"{low_px:.4f}",
-                "close": f"{close_px:.4f}",
-                "volume": "1500",
-            }
-        )
+    cursor = start
+    while len(values) < count:
+        if not weekdays_only or cursor.weekday() < 5:
+            idx = len(values)
+            close_px = start_price + (step_delta * Decimal(idx))
+            open_px = close_px - Decimal("0.8000")
+            high_px = close_px + Decimal("4.5000")
+            low_px = open_px - Decimal("3.5000")
+            dt_fmt = "%Y-%m-%d" if step_minutes >= 1440 else "%Y-%m-%d %H:%M:%S"
+            values.append(
+                {
+                    "datetime": cursor.strftime(dt_fmt),
+                    "open": f"{open_px:.4f}",
+                    "high": f"{high_px:.4f}",
+                    "low": f"{low_px:.4f}",
+                    "close": f"{close_px:.4f}",
+                    "volume": "1500",
+                }
+            )
+        cursor += timedelta(minutes=step_minutes)
     # Return reverse chronological like Twelve Data default to verify ascending normalization
     values.reverse()
+    interval_label = "1day" if step_minutes >= 1440 else ("1h" if step_minutes == 60 else "15min")
     return {
-        "meta": {"symbol": "XAU/USD", "interval": "1h" if step_hours == 1 else "1day"},
+        "meta": {"symbol": "XAU/USD", "interval": interval_label},
         "values": values,
         "status": "ok",
     }
@@ -126,24 +131,35 @@ async def test_twelvedata_primary_spot_xauusd_with_yahoo_cross_assets(
                 return httpx.Response(200, json={"price": "3712.4500"})
             if request.url.path == "/time_series":
                 interval = request.url.params.get("interval")
+                if interval == "15min":
+                    return httpx.Response(
+                        200,
+                        json=_build_twelvedata_series(
+                            count=450,
+                            step_minutes=15,
+                            start_price=Decimal("3640.0000"),
+                            step_delta=Decimal("0.1500"),
+                        ),
+                    )
                 if interval == "1h":
                     return httpx.Response(
                         200,
                         json=_build_twelvedata_series(
-                            count=240,
-                            step_hours=1,
-                            start_price=Decimal("3580.0000"),
-                            step_delta=Decimal("0.5500"),
+                            count=720,
+                            step_minutes=60,
+                            start_price=Decimal("3500.0000"),
+                            step_delta=Decimal("0.2800"),
                         ),
                     )
                 if interval == "1day":
                     return httpx.Response(
                         200,
                         json=_build_twelvedata_series(
-                            count=120,
-                            step_hours=24,
-                            start_price=Decimal("3500.0000"),
-                            step_delta=Decimal("1.7500"),
+                            count=500,
+                            step_minutes=1440,
+                            start_price=Decimal("2950.0000"),
+                            step_delta=Decimal("1.4500"),
+                            weekdays_only=True,
                         ),
                     )
             return httpx.Response(404)
@@ -158,9 +174,10 @@ async def test_twelvedata_primary_spot_xauusd_with_yahoo_cross_assets(
     assert bundle.source_status == "LIVE"
     assert bundle.daily_assets["XAUUSD"].ticker == "XAU/USD"
     assert bundle.daily_assets["XAUUSD"].latest_price == Decimal("3712.4500")
-    assert len(bundle.gold_1h_bars) == 240
-    assert len(bundle.gold_4h_bars) == 60
-    assert len(bundle.gold_1d_bars) == 120
+    assert len(bundle.gold_15m_bars) == 450
+    assert len(bundle.gold_1h_bars) == 720
+    assert len(bundle.gold_4h_bars) == 180
+    assert len(bundle.gold_1d_bars) == 500
     assert bundle.gold_1h_bars[0].timestamp < bundle.gold_1h_bars[-1].timestamp
     assert not any("GC=F" in item or "GC%3DF" in item for item in seen_hosts_paths)
 
@@ -176,6 +193,13 @@ async def test_twelvedata_primary_spot_xauusd_with_yahoo_cross_assets(
     refreshed = refresh_res.json()
     assert refreshed["source_status"] == "LIVE"
     assert refreshed["spot_price"] == "3712.4500"
+
+    playbook_res = await client.get("/api/v1/playbooks/today")
+    assert playbook_res.status_code == 200
+    indicators_payload = playbook_res.json()["nodePayloads"]["engine/indicators"]
+    assert len(indicators_payload["matrix"]) == 18
+    assert len(indicators_payload["tiers"]) == 4
+    assert "Macro Bias:" in indicators_payload["confluence_summary"]
 
 
 @pytest.mark.asyncio

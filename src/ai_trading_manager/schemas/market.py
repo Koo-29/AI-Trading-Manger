@@ -7,6 +7,32 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TimeframeKey = Literal["1H", "4H", "Daily"]
+MatrixTimeframeKey = Literal[
+    "15m",
+    "30m",
+    "45m",
+    "1hr",
+    "90m",
+    "2hr",
+    "3hr",
+    "4hr",
+    "6hr",
+    "8hr",
+    "12hr",
+    "1d",
+    "2d",
+    "3d",
+    "4d",
+    "5d",
+    "8d",
+    "1w",
+]
+ResonanceTierKey = Literal[
+    "MACRO_BIAS",
+    "INTRADAY_SWING",
+    "TRANSITION",
+    "EXECUTION_TRIGGER",
+]
 SourceStatus = Literal["LIVE", "FALLBACK"]
 MacdCrossState = Literal[
     "GOLDEN_CROSS_ABOVE_ZERO",
@@ -49,6 +75,7 @@ class MarketFeedBundle(BaseModel):
     source_status: SourceStatus
     fallback_reason: str | None = None
     daily_assets: dict[str, AssetSeries]
+    gold_15m_bars: list[OHLCVBar] = Field(default_factory=list)
     gold_1h_bars: list[OHLCVBar]
     gold_4h_bars: list[OHLCVBar]
     gold_1d_bars: list[OHLCVBar]
@@ -95,12 +122,43 @@ class TimeframeIndicatorOutput(BaseModel):
     bullish: bool
 
 
+class MatrixTimeframeOutput(BaseModel):
+    """Deterministic indicator snapshot for one timeframe in the 18-TF matrix."""
+
+    timeframe: MatrixTimeframeKey
+    tier: ResonanceTierKey
+    bar_count: int
+    latest_close: Decimal
+    ema_52: Decimal
+    ema_52_bias: Literal["SUPPORT", "RESISTANCE", "AT_LEVEL"]
+    ema_52_deviation_pct: Decimal
+    atr_14: Decimal
+    macd: MacdSnapshot
+    bullish: bool
+
+
+class ResonanceTierSummary(BaseModel):
+    """Deterministic alignment rollup for one of the 4 timeframe resonance tiers."""
+
+    tier: ResonanceTierKey
+    label: str
+    timeframes: list[MatrixTimeframeKey]
+    total_count: int
+    bullish_count: int
+    bearish_count: int
+    alignment_label: str
+    active_divergences: list[str] = Field(default_factory=list)
+
+
 class MultiTimeframeChartOutput(BaseModel):
-    """Aggregated 1H / 4H / Daily chart indicator & key level output."""
+    """Aggregated 1H / 4H / Daily + 18-timeframe matrix indicator output."""
 
     symbol: str = "XAUUSD"
     computed_at: datetime
     timeframes: dict[TimeframeKey, TimeframeIndicatorOutput]
+    matrix: list[MatrixTimeframeOutput] = Field(default_factory=list)
+    tiers: list[ResonanceTierSummary] = Field(default_factory=list)
+    confluence_summary: str = ""
     primary_atr_14: Decimal
     candidate_invalidation: Decimal
     breakout_level: Decimal

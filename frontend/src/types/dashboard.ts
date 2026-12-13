@@ -40,6 +40,41 @@ export interface TimeframeSignal {
   readonly bullish: boolean;
 }
 
+export type ResonanceTierKey =
+  | 'MACRO_BIAS'
+  | 'INTRADAY_SWING'
+  | 'TRANSITION'
+  | 'EXECUTION_TRIGGER';
+
+export interface MatrixTimeframeRow {
+  readonly timeframe: string;
+  readonly tier: ResonanceTierKey;
+  readonly bar_count: number;
+  readonly latest_close: DecimalString;
+  readonly ema_52: DecimalString;
+  readonly ema_52_bias: 'SUPPORT' | 'RESISTANCE' | 'AT_LEVEL';
+  readonly ema_52_deviation_pct: DecimalString;
+  readonly atr_14: DecimalString;
+  readonly macd_line: DecimalString;
+  readonly signal_line: DecimalString;
+  readonly histogram: DecimalString;
+  readonly cross_state: string;
+  readonly divergence: 'BULLISH_DIVERGENCE' | 'BEARISH_DIVERGENCE' | 'NONE';
+  readonly macd_summary: string;
+  readonly bullish: boolean;
+}
+
+export interface ResonanceTierSummary {
+  readonly tier: ResonanceTierKey;
+  readonly label: string;
+  readonly timeframes: readonly string[];
+  readonly total_count: number;
+  readonly bullish_count: number;
+  readonly bearish_count: number;
+  readonly alignment_label: string;
+  readonly active_divergences: readonly string[];
+}
+
 export interface ScenarioCardData {
   readonly code: 'A' | 'B' | 'C' | 'HEDGE';
   readonly title: string;

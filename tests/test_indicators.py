@@ -6,13 +6,17 @@ from decimal import Decimal
 import pytest
 
 from ai_trading_manager.engine.indicators import (
+    CANONICAL_MATRIX_TIMEFRAMES,
     analyze_multi_timeframe_chart,
+    build_18_timeframe_bars,
     calculate_atr_14,
     calculate_ema_52,
     calculate_ema_series,
     calculate_macd,
     compute_timeframe_indicators,
     resample_1h_to_4h,
+    resample_bars,
+    resample_daily_to_weekly,
 )
 from ai_trading_manager.schemas.market import OHLCVBar
 
@@ -178,3 +182,119 @@ def test_indicator_insufficient_bars_guard() -> None:
         calculate_ema_series([Decimal("100")] * 10, period=52)
     with pytest.raises(ValueError):
         calculate_atr_14(_bars_from_closes([Decimal("100")] * 5))
+
+
+def _weekday_daily_bars(
+    count: int,
+    start_price: Decimal = Decimal("2500.0000"),
+    *,
+    accelerating: bool = False,
+) -> list[OHLCVBar]:
+    """Generate ascending Mon-Fri daily bars ending before 2026-12-14."""
+    start = datetime(2025, 1, 6, 0, 0, tzinfo=UTC)  # Monday
+    bars: list[OHLCVBar] = []
+    cursor = start
+    curr_price = start_price
+    while len(bars) < count:
+        if cursor.weekday() < 5:
+            idx = len(bars)
+            step = (
+                Decimal("1.0000") + (Decimal(idx) * Decimal("0.0150"))
+                if accelerating
+                else Decimal("1.5000")
+            )
+            curr_price = start_price if idx == 0 else curr_price + step
+            open_px = curr_price - Decimal("1.0000")
+            bars.append(
+                OHLCVBar(
+                    timestamp=cursor,
+                    open=open_px,
+                    high=curr_price + Decimal("5.0000"),
+                    low=open_px - Decimal("4.0000"),
+                    close=curr_price,
+                    volume=Decimal("1000"),
+                )
+            )
+        cursor += timedelta(days=1)
+    return bars
+
+
+def test_resample_bars_and_daily_to_weekly_iso_calendar() -> None:
+    """Generic resample_bars and ISO week aggregation preserve exact Decimal OHLCV."""
+    bars_15m = _bars_from_closes(
+        [Decimal("2700") + Decimal(i) for i in range(6)],
+        step=timedelta(minutes=15),
+    )
+    bars_45m = resample_bars(bars_15m, 3)
+    assert len(bars_45m) == 2
+    assert bars_45m[0].open == bars_15m[0].open
+    assert bars_45m[0].high == max(bar.high for bar in bars_15m[:3])
+    assert bars_45m[0].low == min(bar.low for bar in bars_15m[:3])
+    assert bars_45m[0].close == bars_15m[2].close
+    assert bars_45m[0].volume == Decimal("3000")
+
+    with pytest.raises(ValueError):
+        resample_bars(bars_15m, 0)
+
+    # 10 weekday bars starting Monday -> exactly 2 ISO calendar weeks (5 daily bars per week).
+    ten_days = _weekday_daily_bars(10)
+    weekly = resample_daily_to_weekly(ten_days)
+    assert len(weekly) == 2
+    assert weekly[0].open == ten_days[0].open
+    assert weekly[0].high == max(bar.high for bar in ten_days[:5])
+    assert weekly[0].low == min(bar.low for bar in ten_days[:5])
+    assert weekly[0].close == ten_days[4].close
+    assert weekly[0].volume == Decimal("5000")
+    assert weekly[1].open == ten_days[5].open
+    assert weekly[1].close == ten_days[9].close
+
+
+def test_full_18_timeframe_matrix_depth_and_tiered_resonance() -> None:
+    """3-base-feed (450x15m, 720x1h, 500x1d) produces >=52 bars across all 18 TFs."""
+    bars_15m = _bars_from_closes(
+        [Decimal("2650") + Decimal(i) * Decimal("0.20") for i in range(450)],
+        step=timedelta(minutes=15),
+    )
+    bars_1h = _bars_from_closes(
+        [Decimal("2600") + Decimal(i) * Decimal("0.35") for i in range(720)],
+        step=timedelta(hours=1),
+    )
+    bars_1d = _weekday_daily_bars(500, accelerating=True)
+    bars_4h = resample_1h_to_4h(bars_1h)
+
+    tf_bars = build_18_timeframe_bars(bars_15m=bars_15m, bars_1h=bars_1h, bars_1d=bars_1d)
+    assert tuple(tf_bars.keys()) == CANONICAL_MATRIX_TIMEFRAMES
+    assert len(tf_bars["90m"]) == 75
+    assert len(tf_bars["12hr"]) == 60
+    assert len(tf_bars["8d"]) == 63
+    assert len(tf_bars["1w"]) == 100
+    for tf in CANONICAL_MATRIX_TIMEFRAMES:
+        assert len(tf_bars[tf]) >= 52, f"{tf} bar count too low: {len(tf_bars[tf])}"
+
+    chart = analyze_multi_timeframe_chart(
+        bars_1h=bars_1h,
+        bars_4h=bars_4h,
+        bars_1d=bars_1d,
+        bars_15m=bars_15m,
+    )
+    assert [row.timeframe for row in chart.matrix] == list(CANONICAL_MATRIX_TIMEFRAMES)
+    by_tf = {row.timeframe: row for row in chart.matrix}
+    for check_tf in ("45m", "90m", "3hr", "6hr", "8hr", "12hr", "2d", "3d", "4d", "5d", "8d", "1w"):
+        assert check_tf in by_tf
+        assert isinstance(by_tf[check_tf].ema_52, Decimal)
+        assert isinstance(by_tf[check_tf].macd.histogram, Decimal)
+        assert by_tf[check_tf].bar_count >= 52
+        assert by_tf[check_tf].bullish is True
+
+    assert [tier.tier for tier in chart.tiers] == [
+        "MACRO_BIAS",
+        "INTRADAY_SWING",
+        "TRANSITION",
+        "EXECUTION_TRIGGER",
+    ]
+    assert chart.tiers[0].bullish_count == 7
+    assert chart.tiers[1].bullish_count == 6
+    assert chart.tiers[2].bullish_count == 2
+    assert chart.tiers[3].bullish_count == 3
+    assert "Macro Bias: BULLISH (7/7)" in chart.confluence_summary
+    assert "Execution Trigger: BULLISH (3/3)" in chart.confluence_summary

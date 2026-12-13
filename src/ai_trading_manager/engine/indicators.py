@@ -13,8 +13,12 @@ from ai_trading_manager.schemas.market import (
     DivergenceState,
     MacdCrossState,
     MacdSnapshot,
+    MatrixTimeframeKey,
+    MatrixTimeframeOutput,
     MultiTimeframeChartOutput,
     OHLCVBar,
+    ResonanceTierKey,
+    ResonanceTierSummary,
     TimeframeIndicatorOutput,
     TimeframeKey,
 )
@@ -26,14 +30,51 @@ ONE = Decimal("1")
 TWO = Decimal("2")
 HUNDRED = Decimal("100")
 
+CANONICAL_MATRIX_TIMEFRAMES: tuple[MatrixTimeframeKey, ...] = (
+    "15m",
+    "30m",
+    "45m",
+    "1hr",
+    "90m",
+    "2hr",
+    "3hr",
+    "4hr",
+    "6hr",
+    "8hr",
+    "12hr",
+    "1d",
+    "2d",
+    "3d",
+    "4d",
+    "5d",
+    "8d",
+    "1w",
+)
 
-def resample_1h_to_4h(bars_1h: Sequence[OHLCVBar]) -> list[OHLCVBar]:
-    """Aggregate consecutive groups of up to 4 hourly bars into 4H OHLCV bars."""
-    if not bars_1h:
+TIER_DEFINITIONS: tuple[tuple[ResonanceTierKey, str, tuple[MatrixTimeframeKey, ...]], ...] = (
+    ("MACRO_BIAS", "Macro Bias", ("1w", "8d", "5d", "4d", "3d", "2d", "1d")),
+    ("INTRADAY_SWING", "Intraday Swing", ("12hr", "8hr", "6hr", "4hr", "3hr", "2hr")),
+    ("TRANSITION", "Transition", ("1hr", "90m")),
+    ("EXECUTION_TRIGGER", "Execution Trigger", ("45m", "30m", "15m")),
+)
+
+TIMEFRAME_TO_TIER: dict[MatrixTimeframeKey, ResonanceTierKey] = {
+    tf: tier_key for tier_key, _label, tfs in TIER_DEFINITIONS for tf in tfs
+}
+
+
+def resample_bars(bars: Sequence[OHLCVBar], group_size: int) -> list[OHLCVBar]:
+    """Deterministically aggregate consecutive groups of `group_size` OHLCV bars."""
+    if group_size <= 0:
+        raise ValueError("group_size must be strictly positive")
+    if not bars:
         return []
+    if group_size == 1:
+        return list(bars)
+
     resampled: list[OHLCVBar] = []
-    for idx in range(0, len(bars_1h), 4):
-        chunk = bars_1h[idx : idx + 4]
+    for idx in range(0, len(bars), group_size):
+        chunk = bars[idx : idx + group_size]
         resampled.append(
             OHLCVBar(
                 timestamp=chunk[-1].timestamp,
@@ -45,6 +86,65 @@ def resample_1h_to_4h(bars_1h: Sequence[OHLCVBar]) -> list[OHLCVBar]:
             )
         )
     return resampled
+
+
+def resample_1h_to_4h(bars_1h: Sequence[OHLCVBar]) -> list[OHLCVBar]:
+    """Aggregate consecutive groups of up to 4 hourly bars into 4H OHLCV bars."""
+    return resample_bars(bars_1h, 4)
+
+
+def resample_daily_to_weekly(bars_1d: Sequence[OHLCVBar]) -> list[OHLCVBar]:
+    """Aggregate daily OHLCV bars into UTC Monday-Friday ISO calendar weeks."""
+    if not bars_1d:
+        return []
+
+    buckets: dict[tuple[int, int], list[OHLCVBar]] = {}
+    for bar in sorted(bars_1d, key=lambda item: item.timestamp):
+        iso = bar.timestamp.astimezone(UTC).isocalendar()
+        week_key = (iso.year, iso.week)
+        buckets.setdefault(week_key, []).append(bar)
+
+    weekly: list[OHLCVBar] = []
+    for week_bars in buckets.values():
+        weekly.append(
+            OHLCVBar(
+                timestamp=week_bars[-1].timestamp,
+                open=week_bars[0].open,
+                high=max(bar.high for bar in week_bars),
+                low=min(bar.low for bar in week_bars),
+                close=week_bars[-1].close,
+                volume=sum((bar.volume for bar in week_bars), ZERO),
+            )
+        )
+    return weekly
+
+
+def build_18_timeframe_bars(
+    bars_15m: Sequence[OHLCVBar],
+    bars_1h: Sequence[OHLCVBar],
+    bars_1d: Sequence[OHLCVBar],
+) -> dict[MatrixTimeframeKey, list[OHLCVBar]]:
+    """Deterministically resample 3 base series (15m, 1h, 1d) into all 18 timeframes."""
+    return {
+        "15m": resample_bars(bars_15m, 1),
+        "30m": resample_bars(bars_15m, 2),
+        "45m": resample_bars(bars_15m, 3),
+        "1hr": resample_bars(bars_1h, 1),
+        "90m": resample_bars(bars_15m, 6),
+        "2hr": resample_bars(bars_1h, 2),
+        "3hr": resample_bars(bars_1h, 3),
+        "4hr": resample_bars(bars_1h, 4),
+        "6hr": resample_bars(bars_1h, 6),
+        "8hr": resample_bars(bars_1h, 8),
+        "12hr": resample_bars(bars_1h, 12),
+        "1d": resample_bars(bars_1d, 1),
+        "2d": resample_bars(bars_1d, 2),
+        "3d": resample_bars(bars_1d, 3),
+        "4d": resample_bars(bars_1d, 4),
+        "5d": resample_bars(bars_1d, 5),
+        "8d": resample_bars(bars_1d, 8),
+        "1w": resample_daily_to_weekly(bars_1d),
+    }
 
 
 def calculate_ema_series(closes: Sequence[Decimal], period: int) -> list[Decimal]:
@@ -206,19 +306,27 @@ def calculate_macd(
     )
 
 
-def compute_timeframe_indicators(
-    timeframe: TimeframeKey,
+def _compute_core_indicators(
+    timeframe_label: str,
     bars: Sequence[OHLCVBar],
-) -> TimeframeIndicatorOutput:
-    """Compute EMA 52, ATR(14), and MACD(12, 26, 9) for a single timeframe."""
+) -> tuple[
+    Decimal,
+    Decimal,
+    Literal["SUPPORT", "RESISTANCE", "AT_LEVEL"],
+    Decimal,
+    Decimal,
+    MacdSnapshot,
+    bool,
+]:
+    """Shared Decimal EMA52/ATR14/MACD calculation for both legacy and 18-TF matrix rows."""
     if len(bars) < 52:
-        raise ValueError(f"Need at least 52 bars for {timeframe} indicators, got {len(bars)}")
+        raise ValueError(f"Need at least 52 bars for {timeframe_label} indicators, got {len(bars)}")
 
     closes = [bar.close for bar in bars]
     latest_close = closes[-1].quantize(PRICE_QUANT, rounding=ROUND_HALF_UP)
     ema_52 = calculate_ema_52(closes)
     atr_14 = calculate_atr_14(bars, period=14)
-    macd = calculate_macd(closes, timeframe_label=timeframe)
+    macd = calculate_macd(closes, timeframe_label=timeframe_label)
 
     if ema_52 > ZERO:
         deviation_pct = (((latest_close - ema_52) / ema_52) * HUNDRED).quantize(
@@ -243,7 +351,17 @@ def compute_timeframe_indicators(
     bullish = macd.cross_state in bullish_crosses or (
         latest_close > ema_52 and macd.histogram >= ZERO
     )
+    return latest_close, ema_52, ema_bias, deviation_pct, atr_14, macd, bullish
 
+
+def compute_timeframe_indicators(
+    timeframe: TimeframeKey,
+    bars: Sequence[OHLCVBar],
+) -> TimeframeIndicatorOutput:
+    """Compute EMA 52, ATR(14), and MACD(12, 26, 9) for a single legacy timeframe."""
+    latest_close, ema_52, ema_bias, deviation_pct, atr_14, macd, bullish = _compute_core_indicators(
+        timeframe, bars
+    )
     return TimeframeIndicatorOutput(
         timeframe=timeframe,
         latest_close=latest_close,
@@ -256,16 +374,95 @@ def compute_timeframe_indicators(
     )
 
 
+def compute_matrix_indicators(
+    bars_15m: Sequence[OHLCVBar],
+    bars_1h: Sequence[OHLCVBar],
+    bars_1d: Sequence[OHLCVBar],
+) -> tuple[list[MatrixTimeframeOutput], list[ResonanceTierSummary], str]:
+    """Compute 18-timeframe matrix indicators, 4 tier rollups, and confluence summary."""
+    resampled = build_18_timeframe_bars(bars_15m=bars_15m, bars_1h=bars_1h, bars_1d=bars_1d)
+    matrix: list[MatrixTimeframeOutput] = []
+    by_tf: dict[MatrixTimeframeKey, MatrixTimeframeOutput] = {}
+
+    for tf in CANONICAL_MATRIX_TIMEFRAMES:
+        tf_bars = resampled[tf]
+        if len(tf_bars) < 52:
+            continue
+        latest_close, ema_52, ema_bias, deviation_pct, atr_14, macd, bullish = (
+            _compute_core_indicators(tf, tf_bars)
+        )
+        row = MatrixTimeframeOutput(
+            timeframe=tf,
+            tier=TIMEFRAME_TO_TIER[tf],
+            bar_count=len(tf_bars),
+            latest_close=latest_close,
+            ema_52=ema_52,
+            ema_52_bias=ema_bias,
+            ema_52_deviation_pct=deviation_pct,
+            atr_14=atr_14,
+            macd=macd,
+            bullish=bullish,
+        )
+        matrix.append(row)
+        by_tf[tf] = row
+
+    tiers: list[ResonanceTierSummary] = []
+    summary_parts: list[str] = []
+    for tier_key, label, tier_tfs in TIER_DEFINITIONS:
+        present_rows = [by_tf[tf] for tf in tier_tfs if tf in by_tf]
+        total = len(present_rows)
+        bullish_count = sum(1 for row in present_rows if row.bullish)
+        bearish_count = total - bullish_count
+        divs = [
+            f"{row.timeframe}:{row.macd.divergence.replace('_DIVERGENCE', '').title()}"
+            for row in present_rows
+            if row.macd.divergence != "NONE"
+        ]
+
+        if total == 0:
+            alignment_label = "UNAVAILABLE (0/0)"
+        elif bullish_count * 3 >= total * 2:
+            alignment_label = f"BULLISH ({bullish_count}/{total})"
+        elif bearish_count * 3 >= total * 2:
+            alignment_label = f"BEARISH ({bearish_count}/{total})"
+        else:
+            alignment_label = f"MIXED ({bullish_count}/{total})"
+
+        tiers.append(
+            ResonanceTierSummary(
+                tier=tier_key,
+                label=label,
+                timeframes=[row.timeframe for row in present_rows],
+                total_count=total,
+                bullish_count=bullish_count,
+                bearish_count=bearish_count,
+                alignment_label=alignment_label,
+                active_divergences=divs,
+            )
+        )
+        if total > 0:
+            div_suffix = f" [Div: {', '.join(divs)}]" if divs else ""
+            summary_parts.append(f"{label}: {alignment_label}{div_suffix}")
+
+    return matrix, tiers, " | ".join(summary_parts)
+
+
 def analyze_multi_timeframe_chart(
     bars_1h: Sequence[OHLCVBar],
     bars_4h: Sequence[OHLCVBar],
     bars_1d: Sequence[OHLCVBar],
     computed_at: datetime | None = None,
+    bars_15m: Sequence[OHLCVBar] | None = None,
 ) -> MultiTimeframeChartOutput:
-    """Compute 1H / 4H / Daily technicals and deterministic key execution levels."""
+    """Compute 1H / 4H / Daily + 18-timeframe matrix indicators and execution levels."""
     tf_1h = compute_timeframe_indicators("1H", bars_1h)
     tf_4h = compute_timeframe_indicators("4H", bars_4h)
     tf_daily = compute_timeframe_indicators("Daily", bars_1d)
+    matrix, tiers, confluence_summary = compute_matrix_indicators(
+        bars_15m=bars_15m or (),
+        bars_1h=bars_1h,
+        bars_1d=bars_1d,
+    )
 
     primary_atr = tf_4h.atr_14
     latest_close = tf_4h.latest_close
@@ -296,6 +493,9 @@ def analyze_multi_timeframe_chart(
             "4H": tf_4h,
             "Daily": tf_daily,
         },
+        matrix=matrix,
+        tiers=tiers,
+        confluence_summary=confluence_summary,
         primary_atr_14=primary_atr,
         candidate_invalidation=candidate_invalidation,
         breakout_level=breakout_level,

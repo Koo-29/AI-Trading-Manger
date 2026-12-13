@@ -192,6 +192,7 @@ class AgentOrchestrator:
             bars_1h=bundle.gold_1h_bars,
             bars_4h=bundle.gold_4h_bars,
             bars_1d=bundle.gold_1d_bars,
+            bars_15m=bundle.gold_15m_bars,
         )
         spot_price = pulse.asset_prices.get("XAUUSD", chart.timeframes["4H"].latest_close)
         risk = calculate_risk_calibration(
