@@ -1,0 +1,134 @@
+/**
+ * Exact string representation of backend `decimal.Decimal` (`Numeric(18, 8)`).
+ * Never parse to JS `number` for display — render verbatim in monospace.
+ */
+export type DecimalString = string;
+
+export type PlaybookStatus =
+  | 'DRAFT'
+  | 'RED_TEAM_REVIEW'
+  | 'REJECTED'
+  | 'RISK_APPROVED'
+  | 'WATCHING'
+  | 'TRIGGERED'
+  | 'REVIEWED';
+
+export type NodeKind = 'deterministic' | 'generative-amber' | 'generative-coral';
+
+export type NodeId =
+  | 'engine/correlations'
+  | 'agents/news'
+  | 'agents/macro'
+  | 'engine/indicators'
+  | 'agents/sentiment'
+  | 'agents/strategist'
+  | 'agents/red_team'
+  | 'engine/risk'
+  | 'engine/trigger'
+  | 'agents/reviewer';
+
+export interface CrossAssetQuote {
+  readonly symbol: string;
+  readonly changePct: DecimalString;
+  readonly direction: 'up' | 'down' | 'flat';
+}
+
+export interface TimeframeSignal {
+  readonly timeframe: '1H' | '4H' | 'Daily';
+  readonly macdStatus: string;
+  readonly ema52Level: DecimalString;
+  readonly bullish: boolean;
+}
+
+export interface ScenarioCardData {
+  readonly code: 'A' | 'B' | 'C' | 'HEDGE';
+  readonly title: string;
+  readonly badge: string;
+  readonly variant: 'emerald' | 'cyan' | 'coral' | 'amber';
+  readonly condition: string;
+  readonly targetPrice?: DecimalString;
+  readonly watchZone?: string;
+  readonly confirmationNote?: string;
+  readonly invalidationLevel?: DecimalString;
+  readonly maxPositionSize?: string;
+  readonly actionText?: string;
+  readonly addedBy?: string;
+}
+
+export interface EngineMetricsResponse {
+  readonly symbol: string;
+  readonly spotPrice: DecimalString;
+  readonly tradingDate: string;
+  readonly riskBudgetPct: DecimalString;
+  readonly riskBudgetUsd: DecimalString;
+  readonly atr14: DecimalString;
+  readonly hardInvalidationLevel: DecimalString;
+  readonly maxPositionSizeOz: DecimalString;
+  readonly telegramConnected: boolean;
+  readonly lastPollTime: string;
+  readonly crossAssets: readonly CrossAssetQuote[];
+  readonly anomalyAlert: {
+    readonly detected: boolean;
+    readonly label: string;
+    readonly corrXauDxy: DecimalString;
+  };
+  readonly chartSignals: readonly TimeframeSignal[];
+}
+
+export interface PlaybookTodayResponse {
+  readonly playbookId: number;
+  readonly tradingDate: string;
+  readonly symbol: string;
+  readonly status: PlaybookStatus;
+  readonly stageTimestampLabel: string;
+  readonly revisionRound: number;
+  readonly redTeamVerdict: 'APPROVED' | 'REJECTED';
+  readonly newsCatalysts: readonly string[];
+  readonly macroMetrics: {
+    readonly ust30yYield: DecimalString;
+    readonly rateCutProbPct: DecimalString;
+    readonly regimeTag: string;
+  };
+  readonly sentimentMetrics: {
+    readonly cotNetLong: string;
+    readonly etfFlowsUsd: string;
+    readonly priceInScore: number;
+    readonly priceInLabel: string;
+  };
+  readonly strategistSummary: string;
+  readonly redTeamLoopLabel: string;
+  readonly reviewerSummary: {
+    readonly thesisAccuracyScore: string;
+    readonly newLessonChip: string;
+  };
+  readonly scenarios: readonly ScenarioCardData[];
+  readonly nodePayloads: Readonly<Record<NodeId, Record<string, unknown>>>;
+}
+
+export interface NotifyResult {
+  readonly status: 'idle' | 'sending' | 'success' | 'mocked' | 'error';
+  readonly message: string;
+}
+
+export interface SchedulerStatusResponse {
+  readonly enabled: boolean;
+  readonly running: boolean;
+  readonly timezone: string;
+  readonly poll_interval_seconds: number;
+  readonly watcher_active: boolean;
+  readonly next_review_run_utc: string;
+  readonly next_premarket_run_utc: string;
+  readonly next_briefing_run_utc: string;
+  readonly next_run_label: string;
+  readonly last_review_at_utc: string | null;
+  readonly last_premarket_at_utc: string | null;
+  readonly last_briefing_at_utc: string | null;
+  readonly last_trigger_poll_at_utc: string | null;
+  readonly last_poll_display: string;
+  readonly last_error: string | null;
+}
+
+export interface PremarketRunState {
+  readonly status: 'idle' | 'running' | 'success' | 'error';
+  readonly message: string;
+}

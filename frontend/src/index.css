@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink-primary font-sans;
+  }
+}
+
+.tabular-decimal {
+  font-variant-numeric: tabular-nums;
+}
+
+.pipeline-dot-grid {
+  background-color: #0b0e14;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #0b0e14;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #1f2633;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #2e384b;
+}

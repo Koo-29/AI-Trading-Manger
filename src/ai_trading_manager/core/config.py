@@ -1,0 +1,56 @@
+"""Environment-driven application configuration via pydantic-settings."""
+
+from decimal import Decimal
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables or local .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "AI Trading Manager"
+    environment: str = "development"
+    database_url: str = "sqlite+aiosqlite:///./data/trading_manager.db"
+
+    # Workflow & Deterministic Risk Guardrails
+    workflow_timezone: str = "Asia/Kuala_Lumpur"
+    enable_scheduler: bool = True
+    scheduler_poll_interval_seconds: int = 60
+    scheduler_tick_interval_seconds: float = 15.0
+    default_account_balance: Decimal = Decimal("100000.00000000")
+    default_risk_pct: Decimal = Decimal("0.01")
+    default_atr_multiplier: Decimal = Decimal("1.20")
+    max_red_team_rounds: int = 3
+    trigger_cooldown_seconds: int = 900
+    default_dxy_hedge_threshold: Decimal = Decimal("105.2000")
+
+    # External Integrations (loaded strictly from env, never hardcoded)
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    llm_api_key: str | None = None
+    llm_model: str = "gemini-2.5-pro"
+
+    @property
+    def resolved_gemini_api_key(self) -> str | None:
+        """Resolve Gemini API key from GEMINI_API_KEY or fallback LLM_API_KEY."""
+        return self.gemini_api_key or self.llm_api_key
+
+    @property
+    def resolved_gemini_model(self) -> str:
+        """Resolve Gemini model identifier from GEMINI_MODEL or LLM_MODEL."""
+        return self.gemini_model or self.llm_model
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached singleton application settings."""
+    return Settings()
