@@ -2,7 +2,6 @@ import {
   BarChart3,
   ChevronDown,
   ChevronUp,
-  Crosshair,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -19,7 +18,6 @@ import type {
 
 const MODE_TABS: readonly { mode: WorkspaceMode; label: string; Icon: typeof LayoutDashboard }[] = [
   { mode: 'command', label: 'Command', Icon: LayoutDashboard },
-  { mode: 'execution', label: 'Execution', Icon: Crosshair },
   { mode: 'analytics', label: 'Analytics & Review', Icon: BarChart3 },
 ];
 
