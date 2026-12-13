@@ -155,7 +155,7 @@ async def test_trigger_poll_cycle_deterministic_silent_and_alert() -> None:
     try:
         settings = Settings(database_url="sqlite+aiosqlite:///:memory:", workflow_timezone="UTC")
         notifier = RecordingNotifier(succeed=True, mode="telegram")
-        now_utc = datetime(2026, 12, 13, 14, 0, tzinfo=UTC)
+        now_utc = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)  # Monday market open
 
         async with factory() as session:
             repo = WorkflowRepository(session)
@@ -202,6 +202,15 @@ async def test_trigger_poll_cycle_deterministic_silent_and_alert() -> None:
         assert res_breakout.events[0].scenario_code == "A"
         assert len(notifier.messages) == 1
 
+        # 20 minutes later (past 900s cooldown), same Scenario A stays suppressed for the day.
+        stub_feed.spot_price = Decimal("2752.0000")
+        res_repeat = await scheduler.run_trigger_poll_cycle(now_utc + timedelta(minutes=21))
+        assert res_repeat is not None
+        assert res_repeat.silent is True
+        assert res_repeat.triggered_count == 0
+        assert res_repeat.suppressed_codes == ["A"]
+        assert len(notifier.messages) == 1
+
         # Transition to REVIEWED -> poll cycle skips cleanly and marks watcher inactive.
         async with factory() as session:
             repo = WorkflowRepository(session)
@@ -212,6 +221,70 @@ async def test_trigger_poll_cycle_deterministic_silent_and_alert() -> None:
         res_reviewed = await scheduler.run_trigger_poll_cycle(now_utc + timedelta(seconds=120))
         assert res_reviewed is None
         assert scheduler.get_status(now_utc + timedelta(seconds=120)).watcher_active is False
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_trigger_poll_cycle_skips_during_weekend_closure() -> None:
+    """Weekend market closure (Sat 05:00 MYT - Mon 06:00 MYT) skips polling and alerts."""
+    factory, engine = await _make_isolated_db()
+    try:
+        settings = Settings(
+            database_url="sqlite+aiosqlite:///:memory:",
+            workflow_timezone="Asia/Kuala_Lumpur",
+        )
+        notifier = RecordingNotifier(succeed=True, mode="telegram")
+        tz_myt = timezone(timedelta(hours=8))
+
+        async with factory() as session:
+            repo = WorkflowRepository(session)
+            risk = calculate_risk_calibration(
+                RiskCalibrationInput(
+                    account_balance=settings.default_account_balance,
+                    risk_pct=settings.default_risk_pct,
+                    planned_entry=Decimal("2742.8500"),
+                    candidate_invalidation=Decimal("2718.5000"),
+                    atr_14=Decimal("18.4500"),
+                    atr_multiplier=settings.default_atr_multiplier,
+                )
+            )
+            await repo.seed_default_session_if_empty(
+                trading_date=datetime(2026, 12, 13, tzinfo=tz_myt).date(),
+                invalidation_level=risk.invalidation_level,
+                max_position_size=risk.max_position_size,
+                atr_value=risk.atr_14,
+            )
+
+        stub_feed = StubMarketFeedClient(spot_price=Decimal("2760.0000"))
+        scheduler = WorkflowScheduler(
+            session_factory=factory,
+            settings=settings,
+            notifier=notifier,
+            market_feed=stub_feed,
+        )
+
+        closed_times = [
+            datetime(2026, 12, 12, 5, 0, tzinfo=tz_myt).astimezone(UTC),  # Sat 05:00 MYT
+            datetime(2026, 12, 13, 15, 0, tzinfo=tz_myt).astimezone(UTC),  # Sun 15:00 MYT
+            datetime(2026, 12, 14, 5, 59, tzinfo=tz_myt).astimezone(UTC),  # Mon 05:59 MYT
+        ]
+        for ts in closed_times:
+            res = await scheduler.run_trigger_poll_cycle(ts)
+            assert res is None
+            assert scheduler.get_status(ts).watcher_active is False
+
+        assert stub_feed.fetch_calls == 0
+        assert len(notifier.messages) == 0
+
+        # Monday 06:00 MYT -> market opens, poll runs and dispatches Scenario A once.
+        open_ts = datetime(2026, 12, 14, 6, 0, tzinfo=tz_myt).astimezone(UTC)
+        res_open = await scheduler.run_trigger_poll_cycle(open_ts)
+        assert res_open is not None
+        assert res_open.silent is False
+        assert res_open.triggered_count == 1
+        assert stub_feed.fetch_calls == 1
+        assert len(notifier.messages) == 1
     finally:
         await engine.dispose()
 
