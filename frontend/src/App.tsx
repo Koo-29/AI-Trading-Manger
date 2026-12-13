@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { AnalyticsReviewView } from './components/AnalyticsReviewView';
 import { CompactStatusBar } from './components/CompactStatusBar';
+import { ExecutionView } from './components/ExecutionView';
 import { HeaderBar } from './components/HeaderBar';
 import {
   DEFAULT_PIPELINE_HEIGHT,
@@ -13,7 +14,6 @@ import { useTradingDashboard } from './hooks/useTradingDashboard';
 import type { WorkspaceMode } from './types/dashboard';
 
 const STORAGE_HEIGHT_KEY = 'atm.pipelineHeight';
-const STORAGE_COLLAPSED_KEY = 'atm.pipelineCollapsed';
 
 function loadSavedPipelineHeight(): number {
   try {
@@ -27,14 +27,6 @@ function loadSavedPipelineHeight(): number {
   }
 }
 
-function loadSavedPipelineCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_COLLAPSED_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
 export interface AppProps {
   readonly className?: string;
 }
@@ -42,9 +34,8 @@ export interface AppProps {
 export function App({ className = '' }: AppProps): JSX.Element {
   const [mode, setMode] = useState<WorkspaceMode>('command');
   const [pipelineHeight, setPipelineHeight] = useState<number>(() => loadSavedPipelineHeight());
-  const [pipelineCollapsed, setPipelineCollapsed] = useState<boolean>(() =>
-    loadSavedPipelineCollapsed(),
-  );
+  // Command view always defaults to showing the expanded 6-node horizontal pipeline on initial load.
+  const [pipelineCollapsed, setPipelineCollapsed] = useState<boolean>(false);
 
   const handlePipelineHeightChange = useCallback((nextHeight: number) => {
     const clamped = clampPipelineHeight(nextHeight);
@@ -56,25 +47,8 @@ export function App({ className = '' }: AppProps): JSX.Element {
     }
   }, []);
 
-  const setCollapsedAndPersist = useCallback((collapsed: boolean) => {
-    setPipelineCollapsed(collapsed);
-    try {
-      window.localStorage.setItem(STORAGE_COLLAPSED_KEY, String(collapsed));
-    } catch {
-      // Ignore storage quota / private mode failures
-    }
-  }, []);
-
   const togglePipelineCollapsed = useCallback(() => {
-    setPipelineCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(STORAGE_COLLAPSED_KEY, String(next));
-      } catch {
-        // Ignore storage quota / private mode failures
-      }
-      return next;
-    });
+    setPipelineCollapsed((prev) => !prev);
   }, []);
 
   const {
@@ -119,6 +93,15 @@ export function App({ className = '' }: AppProps): JSX.Element {
             reviewHistory={reviewHistory}
           />
         </main>
+      ) : mode === 'execution' ? (
+        <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <ExecutionView
+            metrics={metrics}
+            playbook={playbook}
+            reviewHistory={reviewHistory}
+            schedulerStatus={schedulerStatus}
+          />
+        </main>
       ) : (
         <main className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
           {showExpandedPipeline ? (
@@ -131,7 +114,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
               inspectorOpen={inspectorOpen}
               height={pipelineHeight}
               onHeightChange={handlePipelineHeightChange}
-              onHidePipeline={() => setCollapsedAndPersist(true)}
+              onHidePipeline={() => setPipelineCollapsed(true)}
               onSelectNode={selectNode}
             />
           ) : (
@@ -143,14 +126,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
               selectedNode={selectedNode}
               inspectorOpen={inspectorOpen}
               onSelectNode={selectNode}
-              onShowPipeline={
-                mode === 'command'
-                  ? () => setCollapsedAndPersist(false)
-                  : () => {
-                      setMode('command');
-                      setCollapsedAndPersist(false);
-                    }
-              }
+              onShowPipeline={() => setPipelineCollapsed(false)}
             />
           )}
 

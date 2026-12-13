@@ -95,11 +95,13 @@ async def run_strategist_agent(
 
     def _fallback() -> StrategistPlaybookOutput:
         applied_ids = [item.id for item in active_lessons]
+        label_4h = tf_4h.macd.summary_label
+        formatted_4h = label_4h if label_4h.startswith("4H") else f"4H {label_4h}"
         scenarios = [
             StrategistScenario(
                 code="A",
                 title="[A] Breakout — Hold Key Level -> Trend Long",
-                condition=f"XAU/USD >= {chart.breakout_level:.4f} (4H {tf_4h.macd.summary_label})",
+                condition=f"XAU/USD >= {chart.breakout_level:.4f} ({formatted_4h})",
                 action="LONG",
                 trigger_price=chart.breakout_level,
                 target_price=chart.target_level,
@@ -141,8 +143,7 @@ async def run_strategist_agent(
             )
         return StrategistPlaybookOutput(
             thesis_summary=(
-                f"{macro.regime_tag}; 4H MACD {tf_4h.macd.summary_label} anchored by "
-                f"EMA 52 ({tf_4h.ema_52:.4f})."
+                f"{macro.regime_tag}; {formatted_4h} MACD anchored by EMA 52 ({tf_4h.ema_52:.4f})."
             ),
             scenarios=scenarios,
             proposed_invalidation_level=risk.invalidation_level,

@@ -87,6 +87,8 @@ async def test_playbook_today_and_lessons_endpoints(client: AsyncClient) -> None
     assert playbook["nodePayloads"]["engine/risk"]["max_position_size"] == "41.0677"
     assert playbook["nodePayloads"]["engine/risk"]["max_position_size_lots"] == "0.41"
     assert len(playbook["scenarios"]) == 4
+    for sc in playbook["scenarios"]:
+        assert "4H 4H" not in sc["condition"]
     assert playbook["priceLadder"] == {
         "stopLoss": "2718.5000",
         "pullbackLow": "2728.4000",
