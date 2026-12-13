@@ -135,6 +135,7 @@ class DashboardService:
             bars_1h=bundle.gold_1h_bars,
             bars_4h=bundle.gold_4h_bars,
             bars_1d=bundle.gold_1d_bars,
+            bars_15m=bundle.gold_15m_bars,
         )
 
         spot_price = pulse.asset_prices.get("XAUUSD", chart.timeframes["4H"].latest_close)
@@ -380,6 +381,9 @@ class DashboardService:
                     f"{chart_report.payload.get('pullback_high')}"
                 ),
                 "target_level": chart_report.payload.get("target_level"),
+                "confluence_summary": chart_report.payload.get("confluence_summary", ""),
+                "tiers": chart_report.payload.get("tiers", []),
+                "matrix": chart_report.payload.get("matrix", []),
                 "timeframes": chart_report.payload["timeframes"],
             }
         else:

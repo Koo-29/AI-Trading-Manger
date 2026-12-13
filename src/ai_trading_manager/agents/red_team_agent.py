@@ -32,10 +32,14 @@ async def run_red_team_agent(
         )
         or "- None active yet."
     )
+    confluence_line = (
+        f"18-TF Tiered Resonance: {chart.confluence_summary}\n" if chart.confluence_summary else ""
+    )
     user_prompt = (
         f"Revision Round: {revision_round}\n"
         f"Cross-Asset Anomaly: {pulse.anomaly_detected} | Tags: {pulse.anomaly_tags}\n"
         f"XAU×DXY Corr: {pulse.corr_xau_dxy:.4f} | 4H EMA52: {chart.timeframes['4H'].ema_52:.4f}\n"
+        f"{confluence_line}"
         f"Draft Thesis: {draft.thesis_summary}\n"
         f"Draft Scenarios: {[s.model_dump(mode='json') for s in draft.scenarios]}\n"
         f"Draft Hedge Rules: {draft.hedge_rules}\n"

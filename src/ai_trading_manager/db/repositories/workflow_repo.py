@@ -184,6 +184,40 @@ class WorkflowRepository:
                 "bullish": tf_data.bullish,
             }
 
+        matrix_payload: list[dict[str, Any]] = [
+            {
+                "timeframe": row.timeframe,
+                "tier": row.tier,
+                "bar_count": row.bar_count,
+                "latest_close": format_decimal_4(row.latest_close),
+                "ema_52": format_decimal_4(row.ema_52),
+                "ema_52_bias": row.ema_52_bias,
+                "ema_52_deviation_pct": f"{row.ema_52_deviation_pct:.2f}",
+                "atr_14": format_decimal_4(row.atr_14),
+                "macd_line": format_decimal_4(row.macd.macd_line),
+                "signal_line": format_decimal_4(row.macd.signal_line),
+                "histogram": format_decimal_4(row.macd.histogram),
+                "cross_state": row.macd.cross_state,
+                "divergence": row.macd.divergence,
+                "macd_summary": row.macd.summary_label,
+                "bullish": row.bullish,
+            }
+            for row in chart.matrix
+        ]
+        tiers_payload: list[dict[str, Any]] = [
+            {
+                "tier": tier_row.tier,
+                "label": tier_row.label,
+                "timeframes": list(tier_row.timeframes),
+                "total_count": tier_row.total_count,
+                "bullish_count": tier_row.bullish_count,
+                "bearish_count": tier_row.bearish_count,
+                "alignment_label": tier_row.alignment_label,
+                "active_divergences": list(tier_row.active_divergences),
+            }
+            for tier_row in chart.tiers
+        ]
+
         changes_str: dict[str, str] = {}
         for sym, chg in pulse.asset_changes_pct.items():
             sign = "+" if chg > Decimal("0") else ""
@@ -206,6 +240,9 @@ class WorkflowRepository:
                 "correlation_haircut": format_decimal_4(risk.correlation_haircut),
                 "us30y_yield": f"{us30y_yield:.4f}%" if us30y_yield is not None else "4.4820%",
                 "timeframes": tf_payload,
+                "confluence_summary": chart.confluence_summary,
+                "tiers": tiers_payload,
+                "matrix": matrix_payload,
                 "pullback_low": pb_low_str,
                 "pullback_high": pb_high_str,
                 "breakout_level": breakout_str,
