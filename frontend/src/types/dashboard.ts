@@ -64,6 +64,7 @@ export interface EngineMetricsResponse {
   readonly atr14: DecimalString;
   readonly hardInvalidationLevel: DecimalString;
   readonly maxPositionSizeOz: DecimalString;
+  readonly maxPositionSizeLots: DecimalString;
   readonly telegramConnected: boolean;
   readonly lastPollTime: string;
   readonly crossAssets: readonly CrossAssetQuote[];
@@ -101,6 +102,8 @@ export interface PlaybookTodayResponse {
     readonly thesisAccuracyScore: string;
     readonly newLessonChip: string;
   };
+  readonly maxPositionSizeOz: DecimalString;
+  readonly maxPositionSizeLots: DecimalString;
   readonly scenarios: readonly ScenarioCardData[];
   readonly nodePayloads: Readonly<Record<NodeId, Record<string, unknown>>>;
 }

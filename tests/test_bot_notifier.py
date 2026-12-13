@@ -54,11 +54,24 @@ async def test_notifier_live_dispatch_with_mock_transport() -> None:
         symbol="XAU/USD",
         status="WATCHING",
         invalidation_level="2718.5000",
-        max_position_size="41.0677",
+        max_position_size="32.2355",
         spot_price="2742.8500",
+        breakout_price="2748.0000",
+        target_price="2775.0000",
+        pullback_low="2728.4000",
+        pullback_high="2732.0000",
+        dxy_hedge_threshold="105.2000",
     )
-    assert "2718.5000" in briefing
-    assert "41.0677 oz" in briefing
+    assert "Stop Loss (硬止损): `2718.5000`" in briefing
+    assert "Max Size: `0.32 Lots (32.24 oz)`" in briefing
+    assert "*[A] Breakout · BUY (做多)*" in briefing
+    assert "Entry Zone: `>= 2748.0000`" in briefing
+    assert "Stop Loss (SL): `2718.5000`" in briefing
+    assert "TP1: `2761.5000` | TP2: `2775.0000`" in briefing
+    assert "*[B] Pullback · BUY (做多)*" in briefing
+    assert "Entry Zone: `2728.4000 – 2732.0000`" in briefing
+    assert "TP1: `2748.0000` | TP2: `2775.0000`" in briefing
+    assert "Target Cap: 0.16 Lots (16.12 oz)" in briefing
 
     result = await notifier.send_message(text)
     assert result.dispatched is True
@@ -67,9 +80,53 @@ async def test_notifier_live_dispatch_with_mock_transport() -> None:
     body = captured["body"]
     assert isinstance(body, dict)
     assert body["chat_id"] == "-100999888"
+    assert "Action: *BUY (做多)*" in body["text"]
     assert "2748.0000" in body["text"]
-    assert "2718.5000" in body["text"]
-    assert "41.0677 oz" in body["text"]
+    assert "Stop Loss (硬止损): `2718.5000`" in body["text"]
+    assert "Max Size: `0.41 Lots (41.07 oz)`" in body["text"]
+
+
+def test_trigger_alert_mt5_directions_for_short_reduce_and_flat() -> None:
+    """SELL, CLOSE 50%, and CLOSE ALL directions map cleanly with Lot/oz caps."""
+    short_match = TriggerMatch(
+        playbook_id=2,
+        scenario_code="C",
+        direction="SHORT",
+        trigger_price=Decimal("2715.0000"),
+        invalidation_level=Decimal("2735.0000"),
+        max_position_size=Decimal("50.0000"),
+        rule_matched="Bearish break",
+    )
+    short_msg = format_trigger_alert_message("XAU/USD", short_match)
+    assert "Action: *SELL (做空)*" in short_msg
+    assert "Max Size: `0.50 Lots (50.00 oz)`" in short_msg
+
+    hedge_match = TriggerMatch(
+        playbook_id=2,
+        scenario_code="HEDGE",
+        direction="REDUCE",
+        trigger_price=Decimal("2742.8500"),
+        invalidation_level=Decimal("2718.5000"),
+        max_position_size=Decimal("16.1177"),
+        rule_matched="DXY > 105.2000",
+    )
+    hedge_msg = format_trigger_alert_message("XAU/USD", hedge_match)
+    assert "Action: *CLOSE 50% / 减半仓位 (Hedge)*" in hedge_msg
+    assert "Target Cap: `0.16 Lots (16.12 oz)`" in hedge_msg
+
+    flat_match = TriggerMatch(
+        playbook_id=2,
+        scenario_code="INVALIDATION",
+        direction="FLAT",
+        trigger_price=Decimal("2718.0000"),
+        invalidation_level=Decimal("2718.5000"),
+        max_position_size=Decimal("0.0000"),
+        rule_matched="Hard stop hit",
+    )
+    flat_msg = format_trigger_alert_message("XAU/USD", flat_match)
+    assert "Action: *CLOSE ALL / 全部平仓 (Stop Out)*" in flat_msg
+    assert "Target Cap: `0.00 Lots (0.00 oz)`" in flat_msg
+    assert "Stop Loss (硬止损): `2718.5000`" in flat_msg
 
 
 @pytest.mark.asyncio

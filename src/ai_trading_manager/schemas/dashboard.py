@@ -57,6 +57,7 @@ class EngineMetricsResponse(BaseModel):
     atr14: str
     hard_invalidation_level: str = Field(serialization_alias="hardInvalidationLevel")
     max_position_size_oz: str = Field(serialization_alias="maxPositionSizeOz")
+    max_position_size_lots: str = Field(serialization_alias="maxPositionSizeLots")
     telegram_connected: bool = Field(serialization_alias="telegramConnected")
     last_poll_time: str = Field(serialization_alias="lastPollTime")
     cross_assets: list[CrossAssetQuoteDTO] = Field(serialization_alias="crossAssets")
@@ -131,6 +132,8 @@ class PlaybookTodayResponse(BaseModel):
     strategist_summary: str = Field(serialization_alias="strategistSummary")
     red_team_loop_label: str = Field(serialization_alias="redTeamLoopLabel")
     reviewer_summary: ReviewerSummaryDTO = Field(serialization_alias="reviewerSummary")
+    max_position_size_oz: str = Field(serialization_alias="maxPositionSizeOz")
+    max_position_size_lots: str = Field(serialization_alias="maxPositionSizeLots")
     scenarios: list[ScenarioCardDTO]
     node_payloads: dict[str, dict[str, Any]] = Field(serialization_alias="nodePayloads")
 

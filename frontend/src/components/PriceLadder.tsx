@@ -99,7 +99,9 @@ export function PriceLadder({
 
         {/* Bottom Labels */}
         <div className="flex items-center justify-between text-[10px] font-mono tabular-decimal mt-2.5 gap-2">
-          <span className="text-rose-400">Inv {invalidation}</span>
+          <span className="text-rose-400" title="Stop Loss (Hard Invalidation)">
+            SL {invalidation}
+          </span>
           <span className="text-ink-muted hidden sm:inline">
             Pullback {pullbackLow}–{pullbackHigh}
           </span>

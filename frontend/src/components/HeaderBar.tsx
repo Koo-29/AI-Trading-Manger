@@ -103,6 +103,16 @@ export function HeaderBar({
               </strong>
             </span>
             <span className="text-hairline">|</span>
+            <span title={`${metrics.maxPositionSizeOz} oz`}>
+              Max Size{' '}
+              <strong className="text-ink-primary font-semibold">
+                {metrics.maxPositionSizeLots} Lots
+              </strong>
+              <span className="hidden xl:inline text-ink-muted ml-1">
+                ({metrics.maxPositionSizeOz} oz)
+              </span>
+            </span>
+            <span className="text-hairline">|</span>
             <span>
               ATR <strong className="text-ink-primary font-semibold">{metrics.atr14}</strong>
             </span>

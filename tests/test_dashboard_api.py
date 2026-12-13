@@ -65,6 +65,7 @@ async def test_engine_metrics_endpoint_returns_exact_decimal_strings(client: Asy
     assert data["atr14"] == "18.4500"
     assert data["hardInvalidationLevel"] == "2718.5000"
     assert data["maxPositionSizeOz"] == "41.0677"
+    assert data["maxPositionSizeLots"] == "0.41"
     assert data["anomalyAlert"]["detected"] is True
     assert len(data["chartSignals"]) == 3
 
@@ -80,8 +81,11 @@ async def test_playbook_today_and_lessons_endpoints(client: AsyncClient) -> None
     assert playbook["status"] == "WATCHING"
     assert playbook["revisionRound"] == 2
     assert playbook["redTeamVerdict"] == "APPROVED"
+    assert playbook["maxPositionSizeOz"] == "41.0677"
+    assert playbook["maxPositionSizeLots"] == "0.41"
     assert playbook["nodePayloads"]["engine/risk"]["invalidation_level"] == "2718.5000"
     assert playbook["nodePayloads"]["engine/risk"]["max_position_size"] == "41.0677"
+    assert playbook["nodePayloads"]["engine/risk"]["max_position_size_lots"] == "0.41"
     assert len(playbook["scenarios"]) == 4
 
     lessons_res = await client.get("/api/v1/lessons")
@@ -241,6 +245,8 @@ async def test_trigger_evaluate_silent_then_breakout_and_cooldown(client: AsyncC
     assert breakout_body["telegram_dispatched"] is True
     assert breakout_body["events"][0]["scenario_code"] == "A"
     assert breakout_body["events"][0]["trigger_price"] == "2750.0000"
+    assert breakout_body["events"][0]["max_position_size"] == "41.0677"
+    assert breakout_body["events"][0]["max_position_size_lots"] == "0.41"
 
     persisted_list = await client.get("/api/v1/playbooks/1/triggers")
     assert persisted_list.status_code == 200
