@@ -1,8 +1,146 @@
 import type {
   EngineMetricsResponse,
+  MatrixTimeframeRow,
   PlaybookStatus,
   PlaybookTodayResponse,
+  ResonanceTierKey,
+  ResonanceTierSummary,
+  ReviewHistory,
 } from '../types/dashboard';
+
+type MockRowTuple = readonly [
+  timeframe: string,
+  tier: ResonanceTierKey,
+  ema52: string,
+  deviationPct: string,
+  histogram: string,
+  crossState: string,
+  divergence: MatrixTimeframeRow['divergence'],
+];
+
+// Offline-only exact Decimal strings (no arithmetic) mirroring the 18-TF engine payload.
+const MOCK_MATRIX_TUPLES: readonly MockRowTuple[] = [
+  ['1w', 'MACRO_BIAS', '2512.4000', '9.1700', '14.2210', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['8d', 'MACRO_BIAS', '2551.8000', '7.4900', '11.0350', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['5d', 'MACRO_BIAS', '2590.2500', '5.8900', '8.4120', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['4d', 'MACRO_BIAS', '2611.0000', '5.0500', '6.9800', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['3d', 'MACRO_BIAS', '2634.7000', '4.1000', '5.1040', 'ABOVE_ZERO_BULLISH', 'BEARISH_DIVERGENCE'],
+  ['2d', 'MACRO_BIAS', '2668.3000', '2.7900', '3.2200', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['1d', 'MACRO_BIAS', '2694.1500', '1.8100', '2.0410', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['12hr', 'INTRADAY_SWING', '2703.6000', '1.4500', '1.6620', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['8hr', 'INTRADAY_SWING', '2711.9000', '1.1400', '1.2050', 'GOLDEN_CROSS_ABOVE_ZERO', 'NONE'],
+  ['6hr', 'INTRADAY_SWING', '2717.2000', '0.9400', '0.8810', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['4hr', 'INTRADAY_SWING', '2728.4000', '0.5300', '0.6420', 'GOLDEN_CROSS_ABOVE_ZERO', 'NONE'],
+  ['3hr', 'INTRADAY_SWING', '2731.0500', '0.4300', '0.3010', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['2hr', 'INTRADAY_SWING', '2734.8000', '0.2900', '-0.1240', 'ABOVE_ZERO_BEARISH', 'NONE'],
+  ['1hr', 'TRANSITION', '2736.1000', '0.2500', '-0.2860', 'ABOVE_ZERO_BEARISH', 'BEARISH_DIVERGENCE'],
+  ['90m', 'TRANSITION', '2737.4000', '0.2000', '-0.1980', 'ABOVE_ZERO_BEARISH', 'NONE'],
+  ['45m', 'EXECUTION_TRIGGER', '2739.9000', '0.1100', '0.0870', 'ABOVE_ZERO_BULLISH', 'NONE'],
+  ['30m', 'EXECUTION_TRIGGER', '2740.6500', '0.0800', '0.1420', 'GOLDEN_CROSS_ABOVE_ZERO', 'NONE'],
+  ['15m', 'EXECUTION_TRIGGER', '2741.7000', '0.0400', '0.2030', 'ABOVE_ZERO_BULLISH', 'BULLISH_DIVERGENCE'],
+];
+
+const MOCK_MATRIX: readonly MatrixTimeframeRow[] = MOCK_MATRIX_TUPLES.map(
+  ([timeframe, tier, ema52, deviationPct, histogram, crossState, divergence]) => ({
+    timeframe,
+    tier,
+    bar_count: 120,
+    latest_close: '2742.8500',
+    ema_52: ema52,
+    ema_52_bias: 'SUPPORT',
+    ema_52_deviation_pct: deviationPct,
+    atr_14: '18.4500',
+    macd_line: histogram,
+    signal_line: '0.0000',
+    histogram,
+    cross_state: crossState,
+    divergence,
+    macd_summary: `${timeframe} ${crossState}`,
+    bullish: !histogram.startsWith('-'),
+  }),
+);
+
+const MOCK_TIERS: readonly ResonanceTierSummary[] = [
+  {
+    tier: 'MACRO_BIAS',
+    label: 'Macro Bias',
+    timeframes: ['1w', '8d', '5d', '4d', '3d', '2d', '1d'],
+    total_count: 7,
+    bullish_count: 7,
+    bearish_count: 0,
+    alignment_label: 'BULLISH 7/7',
+    active_divergences: ['3d BEARISH_DIVERGENCE'],
+  },
+  {
+    tier: 'INTRADAY_SWING',
+    label: 'Intraday Swing',
+    timeframes: ['12hr', '8hr', '6hr', '4hr', '3hr', '2hr'],
+    total_count: 6,
+    bullish_count: 5,
+    bearish_count: 1,
+    alignment_label: 'BULLISH 5/6',
+    active_divergences: [],
+  },
+  {
+    tier: 'TRANSITION',
+    label: 'Transition',
+    timeframes: ['1hr', '90m'],
+    total_count: 2,
+    bullish_count: 0,
+    bearish_count: 2,
+    alignment_label: 'BEARISH 2/2',
+    active_divergences: ['1hr BEARISH_DIVERGENCE'],
+  },
+  {
+    tier: 'EXECUTION_TRIGGER',
+    label: 'Execution Trigger',
+    timeframes: ['45m', '30m', '15m'],
+    total_count: 3,
+    bullish_count: 3,
+    bearish_count: 0,
+    alignment_label: 'BULLISH 3/3',
+    active_divergences: ['15m BULLISH_DIVERGENCE'],
+  },
+];
+
+export const MOCK_REVIEW_HISTORY: ReviewHistory = {
+  lessons: [
+    {
+      id: 14,
+      symbol: 'XAUUSD',
+      category: 'MACRO',
+      rule_text: 'DXY > 105.20 -> Reduce Long 50%',
+      confidence_weight: 4,
+      is_active: true,
+      created_at: '2026-12-11T20:43:00Z',
+    },
+  ],
+  triggers: [],
+  reviews: [
+    {
+      id: 1,
+      playbook_id: 42,
+      revision_round: 1,
+      verdict: 'REJECTED',
+      bear_case_summary: 'Gold-DXY co-rally leaves longs exposed to a USD spike.',
+      flaws_found: ['Missing DXY spike hedge during Gold-DXY co-rally anomaly'],
+      required_hedges: ['If DXY > 105.2000 -> Cut exposure 50%'],
+      referenced_lesson_ids: [14],
+      created_at: '2026-12-11T23:24:00Z',
+    },
+    {
+      id: 2,
+      playbook_id: 42,
+      revision_round: 2,
+      verdict: 'APPROVED',
+      bear_case_summary: 'Hedge appended; residual risk bounded by Risk Engine stop.',
+      flaws_found: [],
+      required_hedges: [],
+      referenced_lesson_ids: [14],
+      created_at: '2026-12-11T23:40:00Z',
+    },
+  ],
+};
 
 export const PLAYBOOK_STAGES: readonly PlaybookStatus[] = [
   'DRAFT',
@@ -93,6 +231,27 @@ export const MOCK_PLAYBOOK_TODAY: PlaybookTodayResponse = {
   },
   maxPositionSizeOz: '41.0677',
   maxPositionSizeLots: '0.41',
+  highImpactEvents: [
+    {
+      event_id: 'mock-cpi',
+      title: 'CPI m/m',
+      country: 'USD',
+      impact: 'High',
+      scheduled_at_utc: '2026-12-12T13:30:00Z',
+      scheduled_at_myt: '2026-12-12T21:30:00+08:00',
+      forecast: '0.3%',
+      previous: '0.2%',
+    },
+  ],
+  priceLadder: {
+    stopLoss: '2718.5000',
+    pullbackLow: '2728.4000',
+    pullbackHigh: '2732.0000',
+    spot: '2742.8500',
+    breakout: '2748.0000',
+    tp1: '2761.5000',
+    tp2: '2775.0000',
+  },
   scenarios: [
     {
       code: 'A',
@@ -200,6 +359,8 @@ export const MOCK_PLAYBOOK_TODAY: PlaybookTodayResponse = {
         Daily: '2694.15000000',
       },
       atr_14: '18.45000000',
+      tiers: MOCK_TIERS,
+      matrix: MOCK_MATRIX,
     },
     'agents/sentiment': {
       node: 'agents/sentiment',

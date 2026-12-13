@@ -1,7 +1,7 @@
 """Dashboard service orchestrating DB repositories and deterministic Risk/Market engines."""
 
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +43,7 @@ from ai_trading_manager.schemas.dashboard import (
     LessonRuleResponse,
     MacroMetricsDTO,
     PlaybookTodayResponse,
+    PriceLadderDTO,
     ReviewerSummaryDTO,
     ScenarioCardDTO,
     SentimentMetricsDTO,
@@ -377,6 +378,8 @@ class DashboardService:
                 )
             )
 
+        price_ladder = self._build_price_ladder(playbook, chart_report, inv_str)
+
         us30y_yield_str = (
             str(chart_report.payload["us30y_yield"])
             if chart_report is not None and "us30y_yield" in chart_report.payload
@@ -614,8 +617,36 @@ class DashboardService:
             max_position_size_oz=max_size_str,
             max_position_size_lots=max_lots_str,
             high_impact_events=today_high_events,
+            price_ladder=price_ladder,
             scenarios=scenarios,
             node_payloads=node_payloads,
+        )
+
+    @staticmethod
+    def _build_price_ladder(
+        playbook: DailyPlaybook,
+        chart_report: AgentAnalysisReport | None,
+        stop_loss_str: str,
+    ) -> PriceLadderDTO:
+        """Assemble deterministic Decimal ladder levels (TP1 = midpoint of breakout & TP2)."""
+        pullback_low = "2728.4000"
+        pullback_high = "2732.0000"
+        if chart_report is not None:
+            if "pullback_low" in chart_report.payload:
+                pullback_low = str(chart_report.payload["pullback_low"])
+            if "pullback_high" in chart_report.payload:
+                pullback_high = str(chart_report.payload["pullback_high"])
+        breakout = Decimal(playbook.breakout_price)
+        tp2 = Decimal(playbook.target_price)
+        tp1 = ((breakout + tp2) / Decimal("2")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        return PriceLadderDTO(
+            stop_loss=stop_loss_str,
+            pullback_low=pullback_low,
+            pullback_high=pullback_high,
+            spot=format_decimal_4(playbook.spot_price),
+            breakout=format_decimal_4(breakout),
+            tp1=format_decimal_4(tp1),
+            tp2=format_decimal_4(tp2),
         )
 
     async def list_red_team_reviews(self, playbook_id: int) -> list[RedTeamReviewDTO]:

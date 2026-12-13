@@ -116,6 +116,20 @@ class ScenarioCardDTO(BaseModel):
     added_by: str | None = Field(default=None, serialization_alias="addedBy")
 
 
+class PriceLadderDTO(BaseModel):
+    """Deterministic Decimal price ladder levels (exact 4dp strings, never floats)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    stop_loss: str = Field(serialization_alias="stopLoss")
+    pullback_low: str = Field(serialization_alias="pullbackLow")
+    pullback_high: str = Field(serialization_alias="pullbackHigh")
+    spot: str
+    breakout: str
+    tp1: str
+    tp2: str
+
+
 class PlaybookTodayResponse(BaseModel):
     """GET /api/v1/playbooks/today response consumed by the frontend dashboard."""
 
@@ -140,6 +154,7 @@ class PlaybookTodayResponse(BaseModel):
         default_factory=list,
         serialization_alias="highImpactEvents",
     )
+    price_ladder: PriceLadderDTO = Field(serialization_alias="priceLadder")
     scenarios: list[ScenarioCardDTO]
     node_payloads: dict[str, dict[str, Any]] = Field(serialization_alias="nodePayloads")
 
