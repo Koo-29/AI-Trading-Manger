@@ -15,6 +15,7 @@ export interface PlaybookWorkspaceProps {
   readonly metrics: EngineMetricsResponse;
   readonly playbook: PlaybookTodayResponse;
   readonly fullHeight?: boolean;
+  readonly inspectorOpen?: boolean;
 }
 
 type Side = 'BUY' | 'SELL' | 'HEDGE';
@@ -210,6 +211,7 @@ export function PlaybookWorkspace({
   metrics,
   playbook,
   fullHeight = false,
+  inspectorOpen = false,
 }: PlaybookWorkspaceProps): JSX.Element {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -246,7 +248,11 @@ export function PlaybookWorkspace({
     <section
       className={`relative flex-1 min-h-0 overflow-y-auto custom-scrollbar ${fullHeight ? '' : ''}`}
     >
-      <div className="px-5 md:px-6 py-5">
+      <div
+        className={`px-5 md:px-6 py-5 transition-[padding] duration-150 ${
+          inspectorOpen ? '2xl:pr-[496px]' : ''
+        }`}
+      >
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
           <div>
             <h2 className="text-lg font-display font-semibold tracking-tight text-ink-primary">
@@ -373,7 +379,9 @@ export function PlaybookWorkspace({
       {toast !== null && (
         <div
           role="status"
-          className="toast-in fixed bottom-5 right-5 z-50 max-w-md rounded-lg bg-surface border border-emerald-500/40 shadow-xl px-4 py-2.5"
+          className={`toast-in fixed bottom-5 z-50 max-w-md rounded-lg bg-surface border border-emerald-500/40 shadow-xl px-4 py-2.5 ${
+            inspectorOpen ? 'right-5 lg:right-[496px]' : 'right-5'
+          }`}
         >
           <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
             <Check className="w-3.5 h-3.5" /> Copied!
