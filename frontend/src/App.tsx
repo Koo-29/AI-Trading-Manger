@@ -46,10 +46,6 @@ export function App({ className = '' }: AppProps): JSX.Element {
     }
   }, []);
 
-  const togglePipelineCollapsed = useCallback(() => {
-    setPipelineCollapsed((prev) => !prev);
-  }, []);
-
   const {
     metrics,
     playbook,
@@ -78,9 +74,7 @@ export function App({ className = '' }: AppProps): JSX.Element {
         notifyResult={notifyResult}
         premarketRun={premarketRun}
         mode={mode}
-        pipelineCollapsed={pipelineCollapsed}
         onModeChange={setMode}
-        onTogglePipeline={togglePipelineCollapsed}
         onPushTelegram={pushPlaybookToTelegram}
         onRunPremarket={runPremarketPipeline}
       />
