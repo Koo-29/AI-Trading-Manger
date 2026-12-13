@@ -1,17 +1,23 @@
+import { useState } from 'react';
+import { AnalyticsReviewView } from './components/AnalyticsReviewView';
+import { CompactStatusBar } from './components/CompactStatusBar';
 import { HeaderBar } from './components/HeaderBar';
+import { HorizontalPipeline } from './components/HorizontalPipeline';
 import { JsonInspectorDrawer } from './components/JsonInspectorDrawer';
-import { PlaybookSidebar } from './components/PlaybookSidebar';
-import { TopologyCanvas } from './components/TopologyCanvas';
+import { PlaybookWorkspace } from './components/PlaybookWorkspace';
 import { useTradingDashboard } from './hooks/useTradingDashboard';
+import type { WorkspaceMode } from './types/dashboard';
 
 export interface AppProps {
   readonly className?: string;
 }
 
 export function App({ className = '' }: AppProps): JSX.Element {
+  const [mode, setMode] = useState<WorkspaceMode>('command');
   const {
     metrics,
     playbook,
+    reviewHistory,
     schedulerStatus,
     selectedNode,
     inspectorOpen,
@@ -32,20 +38,48 @@ export function App({ className = '' }: AppProps): JSX.Element {
         dataSource={dataSource}
         notifyResult={notifyResult}
         premarketRun={premarketRun}
+        mode={mode}
+        onModeChange={setMode}
         onPushTelegram={pushPlaybookToTelegram}
         onRunPremarket={runPremarketPipeline}
       />
 
-      <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
-        {/* Left 55%: Minimalist SVG-Connected Node Pipeline + Slide-Up Detail Drawer */}
-        <section className="w-full lg:w-[55%] flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          <TopologyCanvas
+      {mode === 'analytics' ? (
+        <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <AnalyticsReviewView
             metrics={metrics}
             playbook={playbook}
-            schedulerStatus={schedulerStatus}
-            selectedNode={selectedNode}
-            onSelectNode={selectNode}
+            reviewHistory={reviewHistory}
           />
+        </main>
+      ) : (
+        <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {mode === 'command' ? (
+            <HorizontalPipeline
+              metrics={metrics}
+              playbook={playbook}
+              schedulerStatus={schedulerStatus}
+              premarketRun={premarketRun}
+              selectedNode={selectedNode}
+              inspectorOpen={inspectorOpen}
+              onSelectNode={selectNode}
+            />
+          ) : (
+            <CompactStatusBar
+              metrics={metrics}
+              playbook={playbook}
+              schedulerStatus={schedulerStatus}
+              premarketRun={premarketRun}
+              onSelectNode={selectNode}
+            />
+          )}
+
+          <PlaybookWorkspace
+            metrics={metrics}
+            playbook={playbook}
+            fullHeight={mode === 'execution'}
+          />
+
           <JsonInspectorDrawer
             selectedNode={selectedNode}
             isOpen={inspectorOpen}
@@ -53,11 +87,8 @@ export function App({ className = '' }: AppProps): JSX.Element {
             payloads={playbook.nodePayloads}
             onClose={toggleInspector}
           />
-        </section>
-
-        {/* Right 45%: Enlarged Core Execution Playbook (Independent Scroll) */}
-        <PlaybookSidebar metrics={metrics} playbook={playbook} />
-      </main>
+        </main>
+      )}
     </div>
   );
 }

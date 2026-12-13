@@ -87,6 +87,15 @@ async def test_playbook_today_and_lessons_endpoints(client: AsyncClient) -> None
     assert playbook["nodePayloads"]["engine/risk"]["max_position_size"] == "41.0677"
     assert playbook["nodePayloads"]["engine/risk"]["max_position_size_lots"] == "0.41"
     assert len(playbook["scenarios"]) == 4
+    assert playbook["priceLadder"] == {
+        "stopLoss": "2718.5000",
+        "pullbackLow": "2728.4000",
+        "pullbackHigh": "2732.0000",
+        "spot": "2742.8500",
+        "breakout": "2748.0000",
+        "tp1": "2761.5000",
+        "tp2": "2775.0000",
+    }
 
     lessons_res = await client.get("/api/v1/lessons")
     assert lessons_res.status_code == 200
