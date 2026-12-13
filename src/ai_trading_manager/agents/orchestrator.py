@@ -395,6 +395,11 @@ class AgentOrchestrator:
                 invalidation_level=format_decimal_4(locked_inv),
                 max_position_size=format_decimal_4(locked_size),
                 spot_price=format_decimal_4(spot_price),
+                breakout_price=format_decimal_4(playbook.breakout_price),
+                target_price=format_decimal_4(playbook.target_price),
+                pullback_low=format_decimal_4(chart.pullback_low),
+                pullback_high=format_decimal_4(chart.pullback_high),
+                dxy_hedge_threshold=format_decimal_4(self._settings.default_dxy_hedge_threshold),
             )
             tg_res = await self._notifier.send_message(msg)
             telegram_dispatched = tg_res.dispatched

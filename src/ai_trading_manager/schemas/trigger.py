@@ -68,6 +68,7 @@ class TriggerEventDTO(BaseModel):
     trigger_price: str
     invalidation_level: str
     max_position_size: str
+    max_position_size_lots: str
     rule_matched: str
     notified_at: datetime | None
     triggered_at: datetime

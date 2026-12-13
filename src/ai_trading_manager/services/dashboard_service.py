@@ -29,6 +29,7 @@ from ai_trading_manager.engine.risk_engine import (
     calculate_risk_calibration,
     format_currency_2,
     format_decimal_4,
+    format_lots,
 )
 from ai_trading_manager.engine.trigger_engine import evaluate_trigger_rules
 from ai_trading_manager.schemas.agents import RedTeamReviewDTO
@@ -276,6 +277,7 @@ class DashboardService:
             atr14=format_decimal_4(risk.atr_14),
             hard_invalidation_level=format_decimal_4(risk.invalidation_level),
             max_position_size_oz=format_decimal_4(risk.max_position_size),
+            max_position_size_lots=format_lots(risk.max_position_size),
             telegram_connected=bool(
                 self._settings.telegram_bot_token and self._settings.telegram_chat_id
             ),
@@ -315,6 +317,7 @@ class DashboardService:
         top_lesson = lessons[0].rule_text if lessons else "DXY > 105.20 -> Reduce Long 50%"
         inv_str = format_decimal_4(risk.invalidation_level)
         max_size_str = format_decimal_4(risk.max_position_size)
+        max_lots_str = format_lots(risk.max_position_size)
 
         scenarios: list[ScenarioCardDTO] = []
         for raw in playbook.scenarios_json:
@@ -490,6 +493,7 @@ class DashboardService:
                 "correlation_haircut": format_decimal_4(risk.correlation_haircut),
                 "invalidation_level": inv_str,
                 "max_position_size": max_size_str,
+                "max_position_size_lots": max_lots_str,
             },
             "engine/correlations": correlations_payload,
             "agents/news": news_payload,
@@ -566,6 +570,8 @@ class DashboardService:
                 thesis_accuracy_score=f"{reviewer_score}/5",
                 new_lesson_chip=top_lesson,
             ),
+            max_position_size_oz=max_size_str,
+            max_position_size_lots=max_lots_str,
             scenarios=scenarios,
             node_payloads=node_payloads,
         )
@@ -612,7 +618,18 @@ class DashboardService:
     ) -> BotNotifyResponse:
         """Format and dispatch Today's Playbook alert via TelegramNotifier."""
         playbook = await self._repo.get_latest_playbook("XAUUSD")
+        chart_report = await self._repo.get_latest_chart_report("XAUUSD")
         spot_str = format_decimal_4(playbook.spot_price) if playbook is not None else None
+        breakout_str = format_decimal_4(playbook.breakout_price) if playbook is not None else None
+        target_str = format_decimal_4(playbook.target_price) if playbook is not None else None
+        pb_low_str: str | None = "2728.4000" if playbook is not None else None
+        pb_high_str: str | None = "2732.0000" if playbook is not None else None
+        if chart_report is not None:
+            if "pullback_low" in chart_report.payload:
+                pb_low_str = str(chart_report.payload["pullback_low"])
+            if "pullback_high" in chart_report.payload:
+                pb_high_str = str(chart_report.payload["pullback_high"])
+
         text = format_playbook_briefing_message(
             playbook_id=payload.playbook_id,
             symbol=payload.symbol,
@@ -620,6 +637,11 @@ class DashboardService:
             invalidation_level=payload.invalidation_level,
             max_position_size=payload.max_position_size,
             spot_price=spot_str,
+            breakout_price=breakout_str,
+            target_price=target_str,
+            pullback_low=pb_low_str,
+            pullback_high=pb_high_str,
+            dxy_hedge_threshold=format_decimal_4(self._settings.default_dxy_hedge_threshold),
         )
 
         tg_notifier = notifier or TelegramNotifier(
@@ -630,10 +652,12 @@ class DashboardService:
         if result.dispatched and playbook is not None:
             await self._repo.mark_briefing_sent(playbook, result.sent_at_utc)
 
+        lots_str = format_lots(Decimal(payload.max_position_size))
         if result.mode == "telegram":
             msg = (
                 f"Playbook #{payload.playbook_id} ({payload.symbol}): {result.detail} "
-                f"[Inv {payload.invalidation_level}, Max {payload.max_position_size} oz]"
+                f"[SL {payload.invalidation_level}, Max {lots_str} Lots "
+                f"({payload.max_position_size} oz)]"
             )
         else:
             msg = (
@@ -659,6 +683,7 @@ class DashboardService:
             trigger_price=format_decimal_4(event.trigger_price),
             invalidation_level=format_decimal_4(event.invalidation_level),
             max_position_size=format_decimal_4(event.max_position_size),
+            max_position_size_lots=format_lots(event.max_position_size),
             rule_matched=event.rule_matched,
             notified_at=event.notified_at,
             triggered_at=event.triggered_at,

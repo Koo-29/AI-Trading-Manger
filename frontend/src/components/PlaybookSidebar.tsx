@@ -39,7 +39,7 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
         <div className="grid grid-cols-2 gap-4 py-3.5 px-4 rounded-lg bg-surface border border-hairline">
           <div>
             <div className="text-[11px] font-mono uppercase tracking-wider text-ink-secondary">
-              Hard Invalidation
+              Stop Loss (Hard Invalidation)
             </div>
             <div className="mt-1">
               <CopyableValue
@@ -50,14 +50,17 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
           </div>
           <div className="text-right">
             <div className="text-[11px] font-mono uppercase tracking-wider text-ink-secondary">
-              Max Position Size
+              Max Size
             </div>
-            <div className="mt-1 flex items-baseline justify-end gap-1">
+            <div className="mt-1 flex items-baseline justify-end gap-1.5">
               <CopyableValue
-                value={metrics.maxPositionSizeOz}
+                value={metrics.maxPositionSizeLots}
                 className="text-2xl font-bold text-ink-primary"
               />
-              <span className="text-sm font-mono text-ink-secondary">oz</span>
+              <span className="text-sm font-mono text-ink-secondary">Lots</span>
+            </div>
+            <div className="text-[11px] font-mono tabular-decimal text-ink-muted mt-0.5">
+              {metrics.maxPositionSizeOz} oz
             </div>
           </div>
         </div>
@@ -81,7 +84,7 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-mono font-bold text-emerald-400">[A]</span>
                   <h3 className="text-base font-semibold text-ink-primary">
-                    Breakout → Trend Long
+                    Breakout → BUY (Trend Long)
                   </h3>
                 </div>
                 <div className="flex items-center gap-1 text-sm font-mono text-emerald-400">
@@ -104,10 +107,13 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
                 <div className="flex items-baseline sm:justify-end gap-1.5 text-xs font-mono text-ink-secondary">
                   <span>Max</span>
                   <CopyableValue
-                    value={metrics.maxPositionSizeOz}
-                    displayText={`${metrics.maxPositionSizeOz} oz`}
+                    value={metrics.maxPositionSizeLots}
+                    displayText={`${metrics.maxPositionSizeLots} Lots`}
                     className="text-xs font-semibold text-ink-primary"
                   />
+                  <span className="text-[11px] text-ink-muted">
+                    ({metrics.maxPositionSizeOz} oz)
+                  </span>
                 </div>
               </div>
             </article>
@@ -136,7 +142,7 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
 
               <div className="sm:text-right shrink-0 space-y-1">
                 <div className="flex items-baseline sm:justify-end gap-1.5 text-[11px] font-mono text-ink-secondary">
-                  <span>Invalidation</span>
+                  <span>Stop Loss</span>
                   <CopyableValue
                     value={metrics.hardInvalidationLevel}
                     className="text-base font-bold text-rose-400"
@@ -145,10 +151,13 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
                 <div className="flex items-baseline sm:justify-end gap-1.5 text-xs font-mono text-ink-secondary">
                   <span>Max</span>
                   <CopyableValue
-                    value={metrics.maxPositionSizeOz}
-                    displayText={`${metrics.maxPositionSizeOz} oz`}
+                    value={metrics.maxPositionSizeLots}
+                    displayText={`${metrics.maxPositionSizeLots} Lots`}
                     className="text-xs font-semibold text-ink-primary"
                   />
+                  <span className="text-[11px] text-ink-muted">
+                    ({metrics.maxPositionSizeOz} oz)
+                  </span>
                 </div>
               </div>
             </article>
@@ -177,7 +186,7 @@ export function PlaybookSidebar({ metrics, playbook }: PlaybookSidebarProps): JS
               </div>
 
               <div className="sm:text-right shrink-0 space-y-1">
-                <div className="text-[11px] font-mono text-ink-secondary">Hard Floor</div>
+                <div className="text-[11px] font-mono text-ink-secondary">Stop Loss Floor</div>
                 <CopyableValue
                   value={metrics.hardInvalidationLevel}
                   className="text-lg font-bold text-rose-400"
