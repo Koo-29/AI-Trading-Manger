@@ -37,6 +37,18 @@ function formatCellValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function shortCrossState(state: string): string {
+  return state
+    .replace('GOLDEN_CROSS_ABOVE_ZERO', 'GOLDEN ↑0')
+    .replace('GOLDEN_CROSS_BELOW_ZERO', 'GOLDEN ↓0')
+    .replace('DEATH_CROSS_BELOW_ZERO', 'DEATH ↓0')
+    .replace('DEATH_CROSS_ABOVE_ZERO', 'DEATH ↑0')
+    .replace('ABOVE_ZERO_BULLISH', 'BULL >0')
+    .replace('ABOVE_ZERO_BEARISH', 'WEAK >0')
+    .replace('BELOW_ZERO_BEARISH', 'BEAR <0')
+    .replace('BELOW_ZERO_BULLISH', 'RECOV <0');
+}
+
 export function JsonInspectorDrawer({
   selectedNode,
   isOpen,
@@ -50,6 +62,21 @@ export function JsonInspectorDrawer({
   useEffect(() => {
     setActiveTab('matrix');
   }, [selectedNode]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) {
     return null;
@@ -88,73 +115,86 @@ export function JsonInspectorDrawer({
   );
 
   return (
-    <section className="shrink-0 border-t border-hairline bg-surface shadow-2xl z-30">
-      {/* Drawer Header with [Matrix Table] & [Raw JSON] Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-b border-hairline">
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-mono font-semibold text-ink-primary">{selectedNode}</span>
-          <span className="text-[11px] font-mono text-ink-muted hidden sm:inline">
-            Pydantic v2 Inspector
-          </span>
+    <aside
+      role="dialog"
+      aria-label={`Node inspector for ${selectedNode}`}
+      className="drawer-slide-in absolute inset-y-0 right-0 w-[480px] max-w-[92vw] z-40 flex flex-col bg-surface border-l border-hairline shadow-[-20px_0_48px_rgba(0,0,0,0.65)]"
+    >
+      {/* Slide-Over Drawer Header with Title, Close Controls, and [Matrix Table] / [Raw JSON] Tabs */}
+      <div className="shrink-0 px-4 py-3 border-b border-hairline bg-surface space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs font-mono font-semibold text-ink-primary truncate">
+              {selectedNode}
+            </div>
+            <div className="text-[10px] font-mono text-ink-muted">
+              Pydantic v2 Structured Node Output · Press Esc to close
+            </div>
+          </div>
 
-          <div
-            role="tablist"
-            aria-label="Node inspector view"
-            className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-canvas border border-hairline"
-          >
+          <div className="shrink-0 flex items-center gap-1.5">
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === 'matrix'}
-              onClick={() => setActiveTab('matrix')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer ${
-                activeTab === 'matrix'
-                  ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
-                  : 'text-ink-secondary hover:text-ink-primary'
-              }`}
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-canvas border border-hairline text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
             >
-              <Table2 className="w-3 h-3 text-signal-engine" />
-              <span>Matrix Table</span>
+              {copied ? (
+                <Check className="w-3 h-3 text-signal-long" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              <span>{copied ? 'Copied' : 'Copy JSON'}</span>
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === 'json'}
-              onClick={() => setActiveTab('json')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer ${
-                activeTab === 'json'
-                  ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
-                  : 'text-ink-secondary hover:text-ink-primary'
-              }`}
+              onClick={onClose}
+              title="Close inspector (Esc)"
+              aria-label="Close inspector drawer"
+              className="p-1.5 rounded bg-canvas border border-hairline text-ink-secondary hover:text-ink-primary hover:border-ink-muted/60 transition-colors cursor-pointer"
             >
-              <Code2 className="w-3 h-3 text-amber-300" />
-              <span>Raw JSON</span>
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Node inspector view"
+          className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-canvas border border-hairline"
+        >
           <button
             type="button"
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-canvas border border-hairline text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
+            role="tab"
+            aria-selected={activeTab === 'matrix'}
+            onClick={() => setActiveTab('matrix')}
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded text-[11px] font-mono transition-colors cursor-pointer ${
+              activeTab === 'matrix'
+                ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
+                : 'text-ink-secondary hover:text-ink-primary'
+            }`}
           >
-            {copied ? <Check className="w-3 h-3 text-signal-long" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? 'Copied' : 'Copy JSON'}</span>
+            <Table2 className="w-3.5 h-3.5 text-signal-engine" />
+            <span>Matrix Table</span>
           </button>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close inspector drawer"
-            className="p-1 rounded text-ink-secondary hover:text-ink-primary hover:bg-canvas transition-colors cursor-pointer"
+            role="tab"
+            aria-selected={activeTab === 'json'}
+            onClick={() => setActiveTab('json')}
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded text-[11px] font-mono transition-colors cursor-pointer ${
+              activeTab === 'json'
+                ? 'bg-surface-hover text-ink-primary shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
+                : 'text-ink-secondary hover:text-ink-primary'
+            }`}
           >
-            <X className="w-4 h-4" />
+            <Code2 className="w-3.5 h-3.5 text-amber-300" />
+            <span>Raw JSON</span>
           </button>
         </div>
       </div>
 
-      {/* Drawer Content */}
-      <div className="px-5 py-3.5 bg-canvas max-h-80 overflow-y-auto custom-scrollbar">
+      {/* Scrollable Drawer Body */}
+      <div className="flex-1 min-h-0 px-4 py-3.5 bg-canvas overflow-y-auto custom-scrollbar">
         {activeTab === 'json' ? (
           <pre className="text-xs font-mono tabular-decimal text-ink-secondary leading-relaxed overflow-x-auto">
             {formattedJson}
@@ -162,7 +202,7 @@ export function JsonInspectorDrawer({
         ) : selectedNode === 'engine/indicators' && rawMatrix.length > 0 ? (
           <div className="space-y-3">
             {tierSummaries.length > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {tierSummaries.map((tier) => {
                   const tone = tier.alignment_label.startsWith('BULLISH')
                     ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
@@ -181,15 +221,13 @@ export function JsonInspectorDrawer({
               </div>
             )}
 
-            <table className="w-full text-xs">
+            <table className="w-full text-[11px]">
               <thead>
                 <tr className="text-[10px] font-mono uppercase text-ink-muted border-b border-hairline">
                   <th className="text-left pb-1.5">TF</th>
-                  <th className="text-right pb-1.5">Close</th>
                   <th className="text-right pb-1.5">EMA 52 (Dist)</th>
-                  <th className="text-left pl-4 pb-1.5">MACD Hist / Zero-Line</th>
-                  <th className="text-right pb-1.5">ATR 14</th>
-                  <th className="text-right pb-1.5">Divergence</th>
+                  <th className="text-left pl-3 pb-1.5">MACD Hist / State</th>
+                  <th className="text-right pb-1.5">Div</th>
                 </tr>
               </thead>
               <tbody>
@@ -216,9 +254,9 @@ export function JsonInspectorDrawer({
                   }
                   return (
                     <Fragment key={tier.tier}>
-                      <tr className="bg-surface/70">
+                      <tr className="bg-surface/80">
                         <td
-                          colSpan={6}
+                          colSpan={4}
                           className="py-1 px-2 text-[10px] font-mono uppercase tracking-wider text-ink-secondary"
                         >
                           {tier.label}
@@ -230,12 +268,12 @@ export function JsonInspectorDrawer({
                         const divBadge =
                           row.divergence === 'BULLISH_DIVERGENCE'
                             ? {
-                                text: 'Bull Div',
+                                text: 'Bull',
                                 cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
                               }
                             : row.divergence === 'BEARISH_DIVERGENCE'
                               ? {
-                                  text: 'Bear Div',
+                                  text: 'Bear',
                                   cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
                                 }
                               : {
@@ -245,13 +283,11 @@ export function JsonInspectorDrawer({
                         return (
                           <tr
                             key={row.timeframe}
-                            className="border-t border-hairline/50 hover:bg-surface/40"
+                            title={`Close ${row.latest_close} · ATR ${row.atr_14} · ${row.cross_state}`}
+                            className="border-t border-hairline/50 hover:bg-surface/50"
                           >
                             <td className="py-1.5 font-mono font-semibold text-ink-primary">
                               {row.timeframe}
-                            </td>
-                            <td className="py-1.5 text-right font-mono tabular-decimal text-ink-secondary">
-                              {row.latest_close}
                             </td>
                             <td className="py-1.5 text-right font-mono tabular-decimal">
                               <span className="text-ink-primary">{row.ema_52}</span>{' '}
@@ -268,16 +304,15 @@ export function JsonInspectorDrawer({
                                 {row.ema_52_deviation_pct}%)
                               </span>
                             </td>
-                            <td className="py-1.5 pl-4 font-mono">
+                            <td className="py-1.5 pl-3 font-mono tabular-decimal">
                               <span
                                 className={row.bullish ? 'text-signal-long' : 'text-signal-danger'}
                               >
                                 {row.histogram}
                               </span>{' '}
-                              <span className="text-ink-secondary">{row.cross_state}</span>
-                            </td>
-                            <td className="py-1.5 text-right font-mono tabular-decimal text-ink-muted">
-                              {row.atr_14}
+                              <span className="text-ink-secondary text-[10px]">
+                                {shortCrossState(row.cross_state)}
+                              </span>
                             </td>
                             <td className="py-1.5 text-right">
                               <span
@@ -298,7 +333,7 @@ export function JsonInspectorDrawer({
         ) : (
           <div className="space-y-3">
             {selectedNode === 'engine/correlations' && (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pb-2.5 border-b border-hairline text-xs">
+              <div className="grid grid-cols-3 gap-2 pb-2.5 border-b border-hairline text-xs">
                 {metrics.crossAssets.map((asset) => (
                   <div
                     key={asset.symbol}
@@ -320,15 +355,15 @@ export function JsonInspectorDrawer({
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[10px] font-mono uppercase text-ink-muted border-b border-hairline">
-                  <th className="text-left pb-1.5 w-52">Field</th>
+                  <th className="text-left pb-1.5 w-40">Field</th>
                   <th className="text-left pb-1.5">Structured Value</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline/50">
                 {scalarEntries.map(([key, val]) => (
                   <tr key={key} className="hover:bg-surface/40">
-                    <td className="py-1.5 pr-4 font-mono text-ink-secondary">{key}</td>
-                    <td className="py-1.5 font-mono tabular-decimal text-ink-primary break-all">
+                    <td className="py-1.5 pr-3 font-mono text-ink-secondary align-top">{key}</td>
+                    <td className="py-1.5 font-mono tabular-decimal text-ink-primary break-words">
                       {formatCellValue(val)}
                     </td>
                   </tr>
@@ -338,6 +373,6 @@ export function JsonInspectorDrawer({
           </div>
         )}
       </div>
-    </section>
+    </aside>
   );
 }
