@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_TIMEOUT_SECONDS = 20.0
+DEFAULT_TIMEOUT_SECONDS = 45.0
 
 
 def _sanitize_schema_node(node: Any, defs: dict[str, Any]) -> Any:
@@ -46,6 +46,13 @@ def _sanitize_schema_node(node: Any, defs: dict[str, Any]) -> Any:
     cleaned: dict[str, Any] = {}
     ignored_keys = {"$defs", "$schema", "title", "additionalProperties", "default"}
     for key, val in node.items():
+        if key == "properties" and isinstance(val, dict):
+            # Preserve exact object property names (e.g., a field literally named "title").
+            cleaned["properties"] = {
+                prop_name: _sanitize_schema_node(prop_schema, defs)
+                for prop_name, prop_schema in val.items()
+            }
+            continue
         if key in ignored_keys:
             continue
         cleaned[key] = _sanitize_schema_node(val, defs)
@@ -59,13 +66,23 @@ def _sanitize_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
     return result if isinstance(result, dict) else {}
 
 
+def _strip_json_fences(raw_text: str) -> str:
+    """Strip accidental markdown code fences around JSON output."""
+    text = raw_text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip().startswith("```"):
+            return "\n".join(lines[1:-1]).strip()
+    return text
+
+
 class GeminiStructuredClient:
     """Async Gemini API adapter enforcing Pydantic v2 structured JSON outputs."""
 
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
@@ -120,9 +137,33 @@ class GeminiStructuredClient:
                 payload = response.json()
 
             raw_text = payload["candidates"][0]["content"]["parts"][0]["text"]
-            validated = response_model.model_validate_json(raw_text)
+            validated = response_model.model_validate_json(_strip_json_fences(raw_text))
             return validated, "gemini"
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, ValidationError):
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "Gemini HTTP %s in %s (model=%s): %s — falling back to offline_mock.",
+                exc.response.status_code,
+                agent_name,
+                self._model,
+                exc.response.text[:300],
+            )
+            return fallback_factory(), "offline_mock"
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+            ValidationError,
+        ) as exc:
+            logger.warning(
+                "Gemini structured generation failed in %s (model=%s, %s: %s) "
+                "— falling back to offline_mock.",
+                agent_name,
+                self._model,
+                type(exc).__name__,
+                exc,
+            )
             return fallback_factory(), "offline_mock"
 
     async def generate_grounded_news_digest(
@@ -151,7 +192,7 @@ class GeminiStructuredClient:
         self.recorded_prompts.append(("agents/news_grounding", user_prompt))
 
         url = f"{GEMINI_API_BASE}/{self._model}:generateContent"
-        # Gemini 2.5 Flash rejects google_search when combined with responseSchema / JSON MIME.
+        # Gemini rejects google_search when combined with responseSchema / JSON MIME.
         body: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -180,6 +221,14 @@ class GeminiStructuredClient:
             ]
             digest = "\n".join(chunk for chunk in text_chunks if chunk).strip()
             return digest or None
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "Gemini live news grounding HTTP %s (model=%s): %s; proceeding without web digest.",
+                exc.response.status_code,
+                self._model,
+                exc.response.text[:300],
+            )
+            return None
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             logger.warning(
                 "Gemini live news grounding failed (%s: %s); proceeding without web digest.",
