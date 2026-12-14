@@ -2,17 +2,22 @@
 
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables or local .env."""
+    """Application settings loaded from environment variables or repo-root .env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_REPO_ROOT_ENV),
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     app_name: str = "AI Trading Manager"
@@ -41,11 +46,18 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     llm_api_key: str | None = None
-    llm_model: str = "gemini-2.5-pro"
+    llm_model: str = "gemini-3.5-flash-lite"
     enable_news_grounding: bool = True
-    twelvedata_api_key: str | None = None
+    twelvedata_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "TWELVEDATA_API_KEY",
+            "TWELVE_DATA_API_KEY",
+            "twelvedata_api_key",
+        ),
+    )
     twelvedata_base_url: str = "https://api.twelvedata.com"
 
     @property

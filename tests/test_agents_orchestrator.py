@@ -10,11 +10,20 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_trading_manager.agents.llm_client import GeminiStructuredClient
+from ai_trading_manager.agents.llm_client import (
+    GeminiStructuredClient,
+    _sanitize_schema_for_gemini,
+)
 from ai_trading_manager.agents.orchestrator import AgentOrchestrator
+from ai_trading_manager.core.config import _REPO_ROOT_ENV, Settings
 from ai_trading_manager.db.models.enums import AgentType
 from ai_trading_manager.db.models.workflow import AgentAnalysisReport, RedTeamReview
-from ai_trading_manager.schemas.agents import DailyReviewRequest, PremarketRunRequest
+from ai_trading_manager.schemas.agents import (
+    DailyReviewRequest,
+    MacroAnalystOutput,
+    PremarketRunRequest,
+    StrategistPlaybookOutput,
+)
 
 
 def _gemini_json_response(payload_dict: dict[str, Any]) -> httpx.Response:
@@ -341,3 +350,62 @@ async def test_offline_mock_mode_via_fastapi_endpoints(client: AsyncClient) -> N
     lessons_res = await client.get("/api/v1/lessons")
     assert lessons_res.status_code == 200
     assert len(lessons_res.json()) >= 2
+
+
+def test_sanitize_schema_preserves_title_property_for_strategist() -> None:
+    """Gemini schema sanitizer must strip metadata 'title' without removing the 'title' field."""
+    sanitized = _sanitize_schema_for_gemini(StrategistPlaybookOutput.model_json_schema())
+    assert "title" not in sanitized
+    scenario_item = sanitized["properties"]["scenarios"]["items"]
+    assert "title" in scenario_item["required"]
+    assert "title" in scenario_item["properties"]
+    assert scenario_item["properties"]["title"] == {"type": "string"}
+
+
+@pytest.mark.asyncio
+async def test_gemini_client_logs_explicit_error_before_fallback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """HTTP errors from Gemini API log exact status/body before falling back to offline_mock."""
+
+    def error_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"code": 404, "message": "Model unavailable"}})
+
+    llm = GeminiStructuredClient(
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+        transport=httpx.MockTransport(error_handler),
+    )
+    fallback_out = MacroAnalystOutput(
+        summary="Fallback",
+        bias="NEUTRAL",
+        ust_30y_yield_pct="4.4820%",
+        rate_cut_prob_pct="50.00%",
+        regime_tag="Fallback",
+    )
+    with caplog.at_level("WARNING"):
+        result, mode = await llm.generate_structured(
+            agent_name="agents/macro",
+            system_prompt="sys",
+            user_prompt="user",
+            response_model=MacroAnalystOutput,
+            fallback_factory=lambda: fallback_out,
+        )
+
+    assert mode == "offline_mock"
+    assert result.summary == "Fallback"
+    assert "Gemini HTTP 404 in agents/macro" in caplog.text
+    assert "Model unavailable" in caplog.text
+
+
+def test_config_resolves_repo_root_env_and_twelvedata_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Settings points to repo root .env and accepts both TWELVEDATA_ and TWELVE_DATA_ keys."""
+    assert _REPO_ROOT_ENV.name == ".env"
+    assert (_REPO_ROOT_ENV.parent / "pyproject.toml").is_file()
+
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "alias-key-123")
+    settings = Settings()
+    assert settings.resolved_twelvedata_api_key == "alias-key-123"
+    assert settings.resolved_gemini_model == "gemini-3.5-flash-lite"
