@@ -23,6 +23,7 @@ def _isolate_test_settings(monkeypatch: pytest.MonkeyPatch) -> Generator[None, N
         "GEMINI_API_KEY",
         "LLM_API_KEY",
         "TWELVEDATA_API_KEY",
+        "TWELVE_DATA_API_KEY",
         "TWELVEDATA_BASE_URL",
         "ENABLE_NEWS_GROUNDING",
         "ECONOMIC_CALENDAR_ENABLED",
